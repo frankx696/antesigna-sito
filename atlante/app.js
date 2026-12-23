@@ -26,26 +26,34 @@ async function decifra(buf, bit) {
   const chiaro = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: buf.slice(24, 36) }, k, buf.slice(36));
   return new Response(new Blob([chiaro]).stream().pipeThrough(new DecompressionStream('gzip'))).json();
 }
+/* La password si chiede una volta sola. Sta in due memorie del dispositivo: se il telefono ne svuota una resta l'altra. Non si cancella mai da sola. */
+async function ricordata() {
+  const a = await idb((s) => s.get('pw')).catch(() => null); let b = null; try { b = localStorage.getItem('atlante-pw'); } catch { /* memoria negata */ }
+  const p = a || b; if (p && !(a && b)) await ricorda(p); return p;
+}
+async function ricorda(p) {
+  await idb((s) => s.put(p, 'pw')).catch(() => {}); try { localStorage.setItem('atlante-pw', p); } catch { /* resta IndexedDB */ }
+  navigator.storage?.persist?.().catch(() => {});
+}
+async function prendi(f) { for (let i = 0; i < 3; i++) { if (i) await new Promise((ok) => setTimeout(ok, 1500 * i)); const r = await fetch(f, { cache: 'no-cache' }).catch(() => null); if (r?.ok) { const b = await r.arrayBuffer().catch(() => null); if (b) return b; } else if (r?.status === 404 && f === 'dati.json') return null; } return null; }
+function senzaDati() {      // rete o sito assenti: non è un problema di password, quindi non la si chiede
+  document.body.append(el('div', { id: 'assenti', role: 'alert' }, el('p', {}, "Non riesco a scaricare i dati. La password non c'entra: controlla la rete e riprova."), el('button', { type: 'button', onclick: () => location.reload() }, 'Riprova')));
+}
 async function avvio() {
-  let r = await fetch('dati.bin', { cache: 'no-cache' }).catch(() => null);
-  if (!r?.ok) {
-    r = await fetch('dati.json', { cache: 'no-cache' }).catch(() => null);
-    if (!r?.ok) { $('#accesso').hidden = false; $('#esito').textContent = 'Dati non raggiungibili. Riprova più tardi.'; return; }
-    return parti(await r.json());
-  }
-  const buf = await r.arrayBuffer();
+  const buf = await prendi('dati.bin');
+  if (!buf) { const j = await prendi('dati.json'); return j ? parti(JSON.parse(new TextDecoder().decode(j))) : senzaDati(); }
+  if (new TextDecoder().decode(buf.slice(0, 4)) !== 'ATL1') return senzaDati();
   const sale = new Uint8Array(buf.slice(4, 20)), iter = new DataView(buf).getUint32(20);
-  // il sale cambia a ogni pubblicazione: sul dispositivo si conserva la password in IndexedDB solo se richiesto
-  const nota = await idb((s) => s.get('pw')).catch(() => null);
-  if (nota) try { return parti(await decifra(buf, await deriva(nota, sale, iter))); } catch { await idb((s) => s.delete('pw')); }
+  // il sale cambia a ogni pubblicazione: serve la password, non la chiave. Un errore della pagina non deve sembrare una password sbagliata
+  const nota = await ricordata(); let dati = null;
+  if (nota) try { dati = await decifra(buf, await deriva(nota, sale, iter)); } catch { $('#esito').textContent = 'La password è cambiata: inserisci quella nuova.'; }
+  if (dati) return parti(dati);
   $('#accesso').hidden = false;
   $('#accesso').onsubmit = async (e) => {
     e.preventDefault(); $('#esito').textContent = 'Apro…';
-    try {
-      const d = await decifra(buf, await deriva($('#pw').value, sale, iter));
-      if ($('#ricorda').checked) await idb((s) => s.put($('#pw').value, 'pw')).catch(() => {});
-      $('#pw').value = ''; $('#accesso').hidden = true; parti(d);
-    } catch { $('#esito').textContent = 'Password errata.'; }
+    let d; try { d = await decifra(buf, await deriva($('#pw').value, sale, iter)); } catch { $('#esito').textContent = 'Password errata.'; return; }
+    await ricorda($('#pw').value);
+    $('#pw').value = ''; $('#accesso').hidden = true; parti(d);
   };
 }
 
@@ -286,7 +294,8 @@ function parti(d) {
     const t = r.filter((x) => x[5] != null && !(x[12] & D.maschera)).map((x) => x[5]).sort((a, b) => a - b), m = t.length >= 10 ? t[t.length >> 1] : null;
     for (const x of r) x[14] = m == null || x[5] == null ? null : x[5] - m;
   }
-  $('#app').hidden = false; $('#demo').hidden = !D.sintetico;
+  $('#app').hidden = false; $('#demo').hidden = !D.sintetico && D.sessioni.length > 0;
+  if (!D.sintetico) $('#demo').textContent = 'Nessun viaggio ancora: i dati veri compariranno qui da soli.';
   document.querySelectorAll('nav button').forEach((b) => b.onclick = () => vista(b.dataset.v));
   for (const [k, L] of Object.entries(LIV)) if (!L.din || D.dinamica.length) $('#livello').append(new Option(L.nome, k));
   $('#sessione').append(new Option('Tutte le sessioni', '')); D.sessioni.map((s, i) => [s, i]).reverse().forEach(([s, i]) => $('#sessione').append(new Option(`${s.giorno.split('-').reverse().join('/')} ${s.ora}`, i)));

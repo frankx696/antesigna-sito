@@ -9,7 +9,8 @@ self.addEventListener('fetch', (e) => {
     const c = await caches.open(NOME);
     try {
       const r = await Promise.race([fetch(e.request), new Promise((_, no) => setTimeout(() => no(new Error('lenta')), 8000))]);
-      if (r.ok) c.put(e.request, r.clone());
+      if (!r.ok) return (await c.match(e.request, { ignoreSearch: true })) || r;      // sito a metà aggiornamento: meglio l'ultima copia buona
+      c.put(e.request, r.clone());
       return r;
     } catch (x) { const v = await c.match(e.request, { ignoreSearch: true }); if (v) return v; throw x; }
   })());
