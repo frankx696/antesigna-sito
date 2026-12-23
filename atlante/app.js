@@ -1,12 +1,10 @@
 // Atlante microclimatico. L'unico dato che lascia il dispositivo è la registrazione avviata a mano, verso il Mac di casa.
 import * as maplibregl from './vendor/maplibre-gl.mjs';
-import * as registra from './registra.js';
+import * as registra from './registra.js?v=9429492ffd';
+import { el, ns, num, segno, paginaAnalisi } from './analisi.js?v=9e75d0036b';
 maplibregl.setWorkerUrl(new URL('./vendor/maplibre-gl-worker.mjs', import.meta.url).href);
 
 const $ = (s) => document.querySelector(s);
-const el = (t, a = {}, ...f) => { const n = document.createElement(t); for (const [k, v] of Object.entries(a)) k === 'class' ? n.className = v : k.startsWith('on') ? n.addEventListener(k.slice(2), v) : n.setAttribute(k, v); n.append(...f.filter((x) => x != null)); return n; };
-const num = (x, d = 1) => x == null ? 'n.d.' : x.toLocaleString('it-IT', { minimumFractionDigits: d, maximumFractionDigits: d }).replace('-', '−');
-const segno = (x, d = 1) => (x > 0 ? '+' : '') + num(x, d);
 const ora = (s) => new Date(s * 1000).toLocaleString('it-IT', { timeZone: 'Europe/Rome', day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' });
 const media = (a) => a.reduce((x, y) => x + y, 0) / a.length;
 
@@ -58,6 +56,7 @@ async function avvio() {
 }
 
 /* ---------- livelli ---------- */
+const POCHE = 5;      // giornate sotto cui un tratto è disegnato sottile; ipotesi da confermare, la stessa soglia della nota «poche giornate»
 const BLU = ['#0f4a96', '#1b64be', '#338ced', '#6aabf1', '#9dc8f7', '#cce3fd'];
 const ARANCIO = ['#7a2f08', '#b04a12', '#e76624', '#f08d57', '#f6b48f', '#fbdccb'];
 const DIV = ['#338ced', '#2a6bb0', '#2f4d6d', '#4a4a4a', '#70403f', '#b04f50', '#eb6263'];
@@ -82,7 +81,8 @@ function filtrate() {
 }
 function calcola() {
   const L = LIV[scelto.liv]; valori = new Map(); let giorni = new Set();
-  if (L.tr) D.tratti.forEach((t, i) => t[L.tr] != null && valori.set(i, { v: t[L.tr], n: 1 }));
+  if (L.an) for (const [i, v] of Object.entries(L.an.valori)) { if (v != null && D.tratti[i]) { const g = L.an.supporto?.[i]; valori.set(+i, { v, g, poco: g != null && g < POCHE }); } }
+  else if (L.tr) D.tratti.forEach((t, i) => t[L.tr] != null && valori.set(i, { v: t[L.tr], n: 1 }));
   else if (L.din) {
     const per = Map.groupBy ? Map.groupBy(D.dinamica, (r) => r[0]) : raggruppa(D.dinamica, (r) => r[0]);
     for (const [i, r] of per) valori.set(i, { v: media(r.map((x) => x[L.din])), n: r.length });
@@ -103,27 +103,43 @@ const raggruppa = (a, f) => { const m = new Map(); for (const x of a) { const k 
 function disegna() {
   const L = LIV[scelto.liv];
   if (L.una && scelto.ses === '') { scelto.ses = String(D.sessioni.length - 1); $('#sessione').value = scelto.ses; }
+  applicabili(L);
   const giorni = calcola(), v = [...valori.values()].map((x) => x.v).sort((a, b) => a - b);
   let a = v[Math.floor(v.length * 0.02)] ?? 0, b = v[Math.ceil(v.length * 0.98) - 1] ?? 1;
-  if (L.div) { b = Math.max(Math.abs(a), Math.abs(b), 0.5); a = -b; } else if (b - a < 1) { const m = (a + b) / 2; a = m - 0.5; b = m + 0.5; }
+  if (L.div) { b = Math.max(Math.abs(a), Math.abs(b), L.an && L.u !== '°C' ? 1e-6 : 0.5); a = -b; } else if (b - a < (L.an ? 1e-6 : 1)) { const m = (a + b) / 2; a = m - 0.5; b = m + 0.5; }
   const rampa = L.scala.flatMap((c, i) => [a + (b - a) * i / (L.scala.length - 1), c]);
-  if (mappa.getSource('tratti')) {
-    mappa.getSource('tratti').setData({ type: 'FeatureCollection', features: D.tratti.map((t, i) => ({ type: 'Feature', id: i, geometry: { type: 'LineString', coordinates: t.g }, properties: { v: valori.get(i)?.v ?? null } })) });
+  if (mappa?.getSource('tratti')) {
+    mappa.getSource('tratti').setData({ type: 'FeatureCollection', features: D.tratti.map((t, i) => ({ type: 'Feature', id: i, geometry: { type: 'LineString', coordinates: t.g }, properties: { v: valori.get(i)?.v ?? null, poco: valori.get(i)?.poco ? 1 : L.an && !valori.has(i) ? 2 : 0 } })) });
     mappa.setPaintProperty('valori', 'line-color', ['case', ['==', ['get', 'v'], null], 'rgba(130,136,145,.35)', ['interpolate', ['linear'], ['to-number', ['get', 'v']], ...rampa]]);
   }
   const leg = $('#legenda'); leg.replaceChildren(el('b', {}, `${L.nome} (${L.u})`));
   if (!v.length) { leg.append(el('p', {}, L.din ? 'Nessuna registrazione iPhone convalidata.' : 'Nessun dato con questi filtri.')); return; }
-  const f = L.div ? segno : num, d = L.d ?? 1;
-  leg.append(el('div', { class: 'barra', style: `background:linear-gradient(90deg,${L.scala.join(',')})` }), el('div', { class: 'tacche' }, el('span', {}, f(a, d)), el('span', {}, f((a + b) / 2, d)), el('span', {}, f(b, d))));
+  const f = L.div ? segno : num, d = L.d ?? (!L.an ? 1 : v.every(Number.isInteger) || b >= 100 ? 0 : b < 1 ? 2 : 1), c = (a + b) / 2;
+  leg.append(el('div', { class: 'barra', style: `background:linear-gradient(90deg,${L.scala.join(',')})` }), el('div', { class: 'tacche' }, el('span', {}, f(a, d)), el('span', {}, f(c, d || Number.isInteger(c) || b >= 100 ? d : 1)), el('span', {}, f(b, d))));
+  if (L.an) {
+    const g = [...valori.values()].map((x) => x.g).filter((x) => x != null), p = [...valori.values()].filter((x) => x.poco).length;
+    leg.append(el('p', {}, `${L.stato === 'utilizzabile' ? '' : `Risultato ${L.stato}. `}${valori.size} tratti${g.length ? `, ${Math.min(...g) === Math.max(...g) ? '' : `da ${Math.min(...g)} a `}${Math.max(...g)} giornate ciascuno` : ''}.`),
+      p ? el('p', { class: 'sottili' }, `Linea sottile: meno di ${POCHE} giornate (${p} tratti).`) : '', el('details', { class: 'altro' }, el('summary', {}, 'Che cosa mostra'), el('p', {}, L.nota ?? ''), el('p', {}, 'Filo grigio: nessun valore. Sessione e filtri non si applicano.')));
+    return;
+  }
   leg.append(el('p', {}, (L.nota ?? '95° percentile per tratto, banda 0-1 Hz, media dei passaggi.') + (L.tr || L.din ? '' : ` ${valori.size} tratti, ${giorni} ${giorni === 1 ? 'giornata' : 'giornate'}.${giorni < 5 && !L.una ? ' Poche giornate: solo indicativo.' : ''}`)));
   if (!L.tr) leg.append(el('p', {}, 'Grigio: nessun valore utilizzabile.'));
 }
+
+// una mappa già calcolata su tutte le giornate non si può filtrare qui: i comandi si spengono invece di fingere un effetto
+function applicabili(L) {
+  const fisso = !!(L.an || L.tr || L.din);
+  $('#sessione').disabled = fisso; $('#sessione').value = fisso ? '' : scelto.ses;
+  document.querySelectorAll('#filtri select, #filtri input').forEach((x) => x.disabled = fisso);
+  const n = $('#nofiltri'); if (n) n.hidden = !fisso;
+}
+function apriLivello(id) { scelto.liv = `analisi:${id}`; $('#livello').value = scelto.liv; $('#scheda').hidden = true; disegna(); vista('mappa'); }
 
 const LUCE = ['sole (senza nuvole)', 'notte', 'ombra del rilievo'];
 function scheda(i) {
   const t = D.tratti[i], r = D.passaggi.filter((x) => x[0] === i).sort((a, b) => b[3] - a[3]), q = valori.get(i), L = LIV[scelto.liv];
   const dl = el('dl'), riga = (a, b) => dl.append(el('dt', {}, a), el('dd', {}, b));
-  if (q) riga(L.nome, `${(L.div ? segno : num)(q.v, L.d ?? 1)} ${L.u}`);
+  if (q) riga(L.nome, `${(L.div ? segno : num)(q.v, L.d ?? (L.an ? 2 : 1))} ${L.u}`); if (L.an && q?.g != null) riga('Giornate dietro questo valore', q.g < POCHE ? `${q.g}, poche` : String(q.g));
   riga('Quota del terreno', `${num(t.quota, 0)} m`); if (t.pend != null) riga('Pendenza', `${segno(t.pend)} %`);
   riga('Lunghezza', `${num(t.lung, 0)} m`); riga('Passaggi / giornate', `${r.length} / ${new Set(r.map((x) => D.sessioni[x[1]].giorno)).size}`);
   riga('Risoluzione termica effettiva', 'non ancora determinata');
@@ -152,7 +168,7 @@ async function creaMappa() {
   mappa.addSource('zone', { type: 'geojson', data: { type: 'FeatureCollection', features: Object.values(D.zone).map((z) => ({ type: 'Feature', properties: {}, geometry: { type: 'MultiLineString', coordinates: z.confine } })) } });
   mappa.addLayer({ id: 'zone', type: 'line', source: 'zone', paint: { 'line-color': '#a3a9b2', 'line-width': 1, 'line-dasharray': [3, 3], 'line-opacity': 0.6 } });
   mappa.addSource('tratti', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
-  const largo = (k) => ['interpolate', ['linear'], ['zoom'], 10, 3 * k, 14, 7 * k, 17, 16 * k];
+  const spesso = (w) => ['match', ['get', 'poco'], 1, w * 0.4, 2, w * 0.15, w], largo = (k) => ['interpolate', ['linear'], ['zoom'], 10, spesso(3 * k), 14, spesso(7 * k), 17, spesso(16 * k)];
   mappa.addLayer({ id: 'bordo', type: 'line', source: 'tratti', layout: { 'line-cap': 'round' }, paint: { 'line-color': '#000', 'line-width': largo(1.45) } });
   mappa.addLayer({ id: 'valori', type: 'line', source: 'tratti', paint: { 'line-width': largo(1), 'line-color': '#888' } });
   mappa.on('click', (e) => { const r = 14, f = mappa.queryRenderedFeatures([[e.point.x - r, e.point.y - r], [e.point.x + r, e.point.y + r]], { layers: ['valori'] })[0]; f ? scheda(f.id) : $('#scheda').hidden = true; });
@@ -171,7 +187,6 @@ function grafico(p, serie, colore, unita, dec, suCursore) {
   let a = Math.min(...buoni), b = Math.max(...buoni); if (b - a < 2) { const m = (a + b) / 2; a = m - 1; b = m + 1; }
   const fine = p.s.at(-1) || 1, X = (s) => sx + (W - sx - 8) * s / fine, Y = (q) => y0 - (y0 - 10) * (q - a) / (b - a);
   let d = ''; v.forEach((q, i) => { if (q != null) d += `${i && v[i - 1] != null && p.tronco[i] === p.tronco[i - 1] ? 'L' : 'M'}${X(p.s[i]).toFixed(1)},${Y(q).toFixed(1)}`; });
-  const ns = (t, o, x) => { const n = document.createElementNS('http://www.w3.org/2000/svg', t); for (const k in o) n.setAttribute(k, o[k]); if (x) n.textContent = x; return n; };
   const g = ns('svg', { class: 'g', viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `${serie} lungo il percorso, da ${num(a, dec)} a ${num(b, dec)} ${unita}` });
   for (const q of [a, b]) g.append(ns('line', { class: 'asse', x1: sx, x2: W - 8, y1: Y(q), y2: Y(q) }), ns('text', { x: sx - 5, y: Y(q) + 4, 'text-anchor': 'end' }, num(q, dec)));
   g.append(ns('text', { x: sx, y: H - 3 }, '0 km'), ns('text', { x: W - 8, y: H - 3, 'text-anchor': 'end' }, `${num(fine / 1000)} km`), ns('path', { d, fill: 'none', stroke: colore, 'stroke-width': 2, 'stroke-linejoin': 'round' }));
@@ -204,6 +219,7 @@ function unViaggio(v) {
   if (p.s) for (const [k, t, c, u, d] of [['temp', 'Temperatura riportata dal veicolo (°C)', '#338ced', '°C', 1], ['quota', 'Quota del terreno (m)', '#00a888', 'm', 0], ['v', 'Velocità (km/h)', '#e76624', 'km/h', 0]]) {
     const x = p[k] && grafico(p, k, c, u, d, cur); if (x) { g.push(x); P.append(el('h3', {}, t), x); } }
   P.append(el('div', { style: 'display:flex;gap:12px;align-items:center' }, b, slider), el('p', {}, el('button', { type: 'button', onclick: () => {
+    if (LIV[scelto.liv].an) { scelto.liv = 'rel'; $('#livello').value = 'rel'; }
     scelto.ses = String(D.sessioni.findIndex((s) => s.id === v.sessioni[0])); $('#sessione').value = scelto.ses; disegna(); vista('mappa');
     if (p.lon) mappa.fitBounds([[Math.min(...p.lon), Math.min(...p.lat)], [Math.max(...p.lon), Math.max(...p.lat)]], { padding: 90 }); } }, 'Vedi sulla mappa')));
   const dl = el('dl'), r = (a, b_) => dl.append(el('dt', {}, a), el('dd', {}, b_));
@@ -216,7 +232,7 @@ function unViaggio(v) {
 
 /* ---------- confronto ---------- */
 function paginaConfronto() {
-  const c = D.confronto, e = c.principale, P = el('div', { class: 'pagina' }, el('h2', {}, 'San Raffaele bassa e Gassino')); $('#v-confronto').replaceChildren(P);
+  const c = D.confronto, e = c.principale, P = el('div', { class: 'pagina' }, el('h2', {}, 'San Raffaele bassa e Gassino')); $('#confronto').replaceChildren(P);
   P.append(el('p', { class: 'nota' }, c.definizione));
   if (e.delta == null) P.append(el('p', { class: 'grande', style: 'font-size:26px' }, e.giornate ? 'Dati insufficienti' : 'Nessun dato ancora'), el('p', {}, `Giornate utili: ${e.giornate}. Ne servono almeno ${e.servono} per una prima stima e 10 per una conclusione.`));
   else {
@@ -225,23 +241,25 @@ function paginaConfronto() {
     r('Intervallo al 95%', `da ${segno(e.ic95[0])} a ${segno(e.ic95[1])} °C`); r('Giornate (efficaci)', `${e.giornate} (${num(e.giornate_efficaci)})`); r('Variabilità fra giornate', `${num(e.dispersione_giorni)} °C`);
     r('San Raffaele visitata per prima', `${num(e.quota_sessioni_A_prima * 100, 0)} % delle sessioni`); P.append(dl, puntiGiorni(c.sessioni, e));
   }
-  if (Object.keys(c.varianti).length) P.append(el('h3', {}, 'Quanto dipende dalle scelte'), tabStime(c.varianti));
-  for (const [k, t] of [['fascia', 'Per momento della giornata'], ['regime', 'Per condizioni meteo']]) if (c.strati[k]) P.append(el('h3', {}, t), tabStime(c.strati[k]));
-  if (c.sessioni.length) P.append(el('h3', {}, 'Sessioni usate'), el('div', { class: 'tab' }, el('table', {}, el('tr', {}, ...['Giorno', 'Ora', 'Momento', 'Meteo', 'Δ °C', 'Tratti'].map((x) => el('th', {}, x))),
+  const A = el('details', { class: 'altro' }, el('summary', {}, 'Dettagli del confronto')); P.append(A);
+  if (Object.keys(c.varianti).length) A.append(el('h3', {}, 'Quanto dipende dalle scelte'), tabStime(c.varianti));
+  for (const [k, t] of [['fascia', 'Per momento della giornata'], ['regime', 'Per condizioni meteo']]) if (c.strati[k]) A.append(el('h3', {}, t), tabStime(c.strati[k]));
+  if (c.sessioni.length) A.append(el('h3', {}, 'Sessioni usate'), el('div', { class: 'tab' }, el('table', {}, el('tr', {}, ...['Giorno', 'Ora', 'Momento', 'Meteo', 'Δ °C', 'Tratti'].map((x) => el('th', {}, x))),
     ...[...c.sessioni].reverse().map((s) => el('tr', {}, ...[s.giorno.split('-').reverse().join('/'), s.ora, s.fascia, s.regime, segno(s.delta), s.tratti.join(' / ')].map((x) => el('td', {}, x)))))));
-  P.append(el('h3', {}, 'Che cosa si confronta')); for (const z of Object.values(D.zone)) P.append(el('p', { class: 'nota' }, `${z.nome}: ${z.definizione}.`));
-  P.append(el('p', { class: 'nota' }, "La differenza riguarda l'aria lungo le strade percorse, come la riporta l'auto. Non è la temperatura di giardini o case, e non è una normale climatica."));
+  A.append(el('h3', {}, 'Che cosa si confronta')); for (const z of Object.values(D.zone)) A.append(el('p', { class: 'nota' }, `${z.nome}: ${z.definizione}.`));
+  A.append(el('p', { class: 'nota' }, "La differenza riguarda l'aria lungo le strade percorse, come la riporta l'auto. Non è la temperatura di giardini o case, e non è una normale climatica."));
 }
 const tabStime = (o) => el('div', { class: 'tab' }, el('table', {}, el('tr', {}, ...['', 'Δ °C', 'Intervallo 95%', 'Giornate'].map((x) => el('th', {}, x))), ...Object.entries(o).map(([k, s]) => el('tr', {}, el('td', {}, k), el('td', {}, s.delta == null ? 'pochi dati' : segno(s.delta)), el('td', {}, s.ic95 ? `${segno(s.ic95[0])} / ${segno(s.ic95[1])}` : ''), el('td', {}, String(s.giornate))))));
 function puntiGiorni(ses, e) {
   const W = LARGO(), g = [...raggruppa(ses, (s) => s.giorno)].map(([d, q]) => [d, media(q.map((x) => x.delta))]).sort((a, b) => a[0] < b[0] ? -1 : 1), H = 190, m = Math.max(...g.map((x) => Math.abs(x[1])), Math.abs(e.ic95[0]), Math.abs(e.ic95[1]), 1) * 1.1;
-  const X = (i) => 48 + (W - 64) * (i + 0.5) / g.length, Y = (v) => 85 - v / m * 75, h = [`<rect x="44" width="${W - 52}" y="${Y(e.ic95[1])}" height="${Y(e.ic95[0]) - Y(e.ic95[1])}" fill="#338ced" opacity=".22"/>`];
-  for (const v of [m / 1.1, 0, -m / 1.1]) h.push(`<line class="asse" x1="44" x2="${W - 8}" y1="${Y(v)}" y2="${Y(v)}"/><text x="38" y="${Y(v) + 4}" text-anchor="end">${v ? segno(v) : '0'}</text>`);
-  h.push(`<line x1="44" x2="${W - 8}" y1="${Y(e.delta)}" y2="${Y(e.delta)}" stroke="#338ced" stroke-width="2"/>`);
-  g.forEach(([d, v], i) => h.push(`<circle cx="${X(i)}" cy="${Y(v)}" r="5" fill="#e6e8eb" stroke="#000" stroke-width="2"><title>${d}: ${segno(v)} °C</title></circle>`));
-  h.push(`<text x="48" y="${H - 6}">${g[0][0].split('-').reverse().join('/')}</text><text x="${W - 8}" y="${H - 6}" text-anchor="end">${g.at(-1)[0].split('-').reverse().join('/')}</text>`);
-  const s = el('div'); s.innerHTML = `<svg class="g" viewBox="0 0 ${W} ${H}" role="img" aria-label="Differenza per giornata">${h.join('')}</svg>`;
-  s.prepend(el('h3', {}, 'Una giornata, un punto')); s.append(el('p', { class: 'nota' }, 'Linea: media. Fascia: intervallo al 95%. Sotto lo zero San Raffaele bassa è più fredda.')); return s;
+  const X = (i) => 48 + (W - 64) * (i + 0.5) / g.length, Y = (v) => 85 - v / m * 75, d8 = (d) => d.split('-').reverse().join('/');
+  const s = ns('svg', { class: 'g', viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': 'Differenza per giornata' });
+  s.append(ns('rect', { x: 44, width: W - 52, y: Y(e.ic95[1]), height: Y(e.ic95[0]) - Y(e.ic95[1]), fill: '#338ced', opacity: 0.22 }));
+  for (const v of [m / 1.1, 0, -m / 1.1]) s.append(ns('line', { class: v ? 'asse' : 'zero', x1: 44, x2: W - 8, y1: Y(v), y2: Y(v) }), ns('text', { x: 38, y: Y(v) + 4, 'text-anchor': 'end' }, v ? segno(v) : '0'));
+  s.append(ns('line', { x1: 44, x2: W - 8, y1: Y(e.delta), y2: Y(e.delta), stroke: '#338ced', 'stroke-width': 2 }));
+  g.forEach(([d, v], i) => { const c = ns('circle', { cx: X(i), cy: Y(v), r: 5, fill: '#e6e8eb', stroke: '#000', 'stroke-width': 2 }); c.append(ns('title', {}, `${d8(d)}: ${segno(v)} °C`)); s.append(c); });
+  s.append(ns('text', { x: 48, y: H - 6 }, d8(g[0][0])), ns('text', { x: W - 8, y: H - 6, 'text-anchor': 'end' }, d8(g.at(-1)[0])));
+  return el('div', {}, el('h3', {}, 'Una giornata, un punto'), s, el('p', { class: 'nota' }, 'Linea: media. Fascia: intervallo al 95%. Sotto lo zero San Raffaele bassa è più fredda.'));
 }
 
 /* ---------- qualità ---------- */
@@ -284,7 +302,7 @@ function paginaRegistra() {
 
 /* ---------- avvio ---------- */
 function vista(v) {
-  for (const x of ['mappa', 'viaggi', 'confronto', 'registra', 'qualita']) $(`#v-${x}`).hidden = x !== v;
+  for (const x of ['mappa', 'viaggi', 'analisi', 'registra', 'qualita']) $(`#v-${x}`).hidden = x !== v;
   document.querySelectorAll('nav button').forEach((b) => b.dataset.v === v ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
   if (v === 'mappa') mappa?.resize();
 }
@@ -298,6 +316,9 @@ function parti(d) {
   if (!D.sintetico) $('#demo').textContent = 'Nessun viaggio ancora: i dati veri compariranno qui da soli.';
   document.querySelectorAll('nav button').forEach((b) => b.onclick = () => vista(b.dataset.v));
   for (const [k, L] of Object.entries(LIV)) if (!L.din || D.dinamica.length) $('#livello').append(new Option(L.nome, k));
+  const an = (D.analisi ?? []).filter((a) => a.mappa && Object.keys(a.mappa.valori ?? {}).length), gruppo = el('optgroup', { label: 'Dalle analisi' });
+  for (const { id, stato, mappa: m } of an) { const k = `analisi:${id}`; LIV[k] = { nome: m.nome, u: m.unita, an: m, scala: m.divergente ? DIV : BLU, div: m.divergente, stato, nota: m.nota }; gruppo.append(new Option(m.nome, k)); }
+  if (an.length) $('#livello').append(gruppo);
   $('#sessione').append(new Option('Tutte le sessioni', '')); D.sessioni.map((s, i) => [s, i]).reverse().forEach(([s, i]) => $('#sessione').append(new Option(`${s.giorno.split('-').reverse().join('/')} ${s.ora}`, i)));
   $('#livello').value = scelto.liv;
   $('#livello').onchange = (e) => { scelto.liv = e.target.value; disegna(); };
@@ -306,8 +327,9 @@ function parti(d) {
   const uniq = (f) => [...new Set(D.sessioni.map(f))].sort().map((x) => [x, x]);
   $('#filtri').append(sel('Momento', 'fascia', uniq((s) => s.fascia)), sel('Meteo', 'regime', uniq((s) => s.contesto.regime)), sel('Stagione', 'stagione', Object.keys(STAG).map((x) => [x, x])), sel('Verso di marcia', 'verso', [['Come in OSM', '1'], ['Opposto', '-1']]),
     el('label', { class: 'largo' }, (() => { const c = el('input', { type: 'checkbox', onchange: (e) => { scelto.dubbi = e.target.checked; disegna(); } }); c.checked = true; return c; })(), 'Escludi avvio, GPS scarso e tratti parziali'));
+  $('#filtri').prepend(el('p', { id: 'nofiltri', class: 'largo nota', hidden: '' }, 'Sessione e filtri non si applicano alla grandezza scelta: è calcolata su tutti i dati disponibili.'));
   $('#bfiltri').onclick = () => { const f = $('#filtri'); f.hidden = !f.hidden; $('#bfiltri').setAttribute('aria-expanded', !f.hidden); };
-  paginaViaggi(); paginaConfronto(); paginaQualita(); paginaRegistra(); creaMappa();
+  paginaViaggi(); paginaConfronto(); paginaAnalisi($('#analisi'), D.analisi, apriLivello); paginaQualita(); paginaRegistra(); creaMappa();
 }
 avvio();
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
