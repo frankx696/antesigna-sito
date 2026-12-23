@@ -242,7 +242,7 @@ function paginaQualita() {
   if (s.avvisi.length) P.append(el('ul', { class: 'avvisi' }, ...s.avvisi.map((x) => el('li', {}, x))));
   const dl = el('dl'), r = (a, b) => dl.append(el('dt', {}, a), el('dd', {}, b)), h = (x) => x == null ? 'mai' : `${num(x)} ore`;
   r('Eventi Tesla', s.eventi_tesla.toLocaleString('it-IT')); r("Dall'ultimo evento Tesla", h(s.ore_da_ultimo_evento)); r("Dall'ultima osservazione METAR", h(s.ore_da_ultimo_metar)); r('Stazioni ARPA importate', s.stazioni_arpa.length ? s.stazioni_arpa.join(', ') : 'nessuna');
-  r('Sessioni senza riferimento meteo', String(s.sessioni_provvisorie ?? 0)); r('Costo Tesla stimato, 30 giorni', `${num(s.costo_stimato_eur_30_giorni, 2)} €`); r('Registrazioni iPhone convalidate', `${s.iphone_convalidate} / ${s.registrazioni_iphone}`); r('Archivio', `${num(s.archivio_mb)} MB`);
+  r('Sessioni senza riferimento meteo', String(s.sessioni_provvisorie ?? 0)); r('Costo Tesla stimato, 30 giorni', `${num(s.costo_stimato_eur_30_giorni, 2)} €`); if (s.registrazioni_iphone) r('Registrazioni iPhone convalidate', `${s.iphone_convalidate} / ${s.registrazioni_iphone}`); r('Archivio', `${num(s.archivio_mb)} MB`);
   P.append(dl, el('h3', {}, 'Perché un valore viene segnato'));
   const n = D.nomiQ.map((_, k) => D.passaggi.filter((x) => x[12] >> k & 1).length);
   P.append(el('div', { class: 'tab' }, el('table', {}, ...D.nomiQ.map((q, k) => el('tr', {}, el('td', { style: 'white-space:normal' }, `${q}: ${D.qualita[q]}`), el('td', { class: 'n' }, String(n[k])))))), el('p', { class: 'nota' }, `Su ${D.passaggi.length.toLocaleString('it-IT')} passaggi. Nessun valore viene cancellato.`));
