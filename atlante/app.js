@@ -198,7 +198,7 @@ function grafico(p, serie, colore, unita, dec, suCursore) {
 }
 function paginaViaggi() {
   const P = el('div', { class: 'pagina' }, el('h2', {}, 'Viaggi')); $('#v-viaggi').replaceChildren(P);
-  if (!D.viaggi.length) { P.append(el('p', { class: 'nota' }, 'Nessun viaggio registrato. Compariranno qui da soli quando la Tesla sarà collegata.')); return; }
+  if (!D.viaggi.length) { P.append(el('p', { class: 'nota' }, 'Nessun viaggio registrato. Compariranno qui da soli dopo il primo viaggio con la Tesla.')); return; }
   for (const v of [...D.viaggi].reverse()) P.append(el('button', { class: 'voce', type: 'button', onclick: () => unViaggio(v) }, v.etichetta,
     el('small', {}, `${num(v.km)} km, ${num(v.minuti, 0)} min${v.buchi ? `, ${v.buchi} interruzioni` : ''}`)));
 }
@@ -218,7 +218,7 @@ function unViaggio(v) {
   P.append(let_);
   if (p.s) for (const [k, t, c, u, d] of [['temp', 'Temperatura riportata dal veicolo (°C)', '#338ced', '°C', 1], ['quota', 'Quota del terreno (m)', '#00a888', 'm', 0], ['v', 'Velocità (km/h)', '#e76624', 'km/h', 0]]) {
     const x = p[k] && grafico(p, k, c, u, d, cur); if (x) { g.push(x); P.append(el('h3', {}, t), x); } }
-  P.append(el('div', { style: 'display:flex;gap:12px;align-items:center' }, b, slider), el('p', {}, el('button', { type: 'button', onclick: () => {
+  P.append(el('div', { style: 'display:flex;gap:12px;align-items:center' }, b, slider), !v.sessioni.length ? el('p', { class: 'nota' }, 'Viaggio fuori dalle strade mappate: le misure sono conservate, ma non entrano nella mappa e nelle analisi.') : el('p', {}, el('button', { type: 'button', onclick: () => {
     if (LIV[scelto.liv].an) { scelto.liv = 'rel'; $('#livello').value = 'rel'; }
     scelto.ses = String(D.sessioni.findIndex((s) => s.id === v.sessioni[0])); $('#sessione').value = scelto.ses; disegna(); vista('mappa');
     if (p.lon) mappa.fitBounds([[Math.min(...p.lon), Math.min(...p.lat)], [Math.max(...p.lon), Math.max(...p.lat)]], { padding: 90 }); } }, 'Vedi sulla mappa')));
@@ -269,7 +269,7 @@ function paginaQualita() {
   if (s.avvisi.length) P.append(el('ul', { class: 'avvisi' }, ...s.avvisi.map((x) => el('li', {}, x))));
   const dl = el('dl'), r = (a, b) => dl.append(el('dt', {}, a), el('dd', {}, b)), h = (x) => x == null ? 'mai' : `${num(x)} ore`;
   r('Eventi Tesla', s.eventi_tesla.toLocaleString('it-IT')); r("Dall'ultimo evento Tesla", h(s.ore_da_ultimo_evento)); r("Dall'ultima osservazione METAR", h(s.ore_da_ultimo_metar)); r('Stazioni ARPA importate', s.stazioni_arpa.length ? s.stazioni_arpa.join(', ') : 'nessuna');
-  r('Sessioni senza riferimento meteo', String(s.sessioni_provvisorie ?? 0)); r('Costo Tesla stimato, 30 giorni', `${num(s.costo_stimato_eur_30_giorni, 2)} €`); if (s.registrazioni_iphone) r('Registrazioni iPhone convalidate', `${s.iphone_convalidate} / ${s.registrazioni_iphone}`); r('Archivio', `${num(s.archivio_mb)} MB`);
+  r('Sessioni senza riferimento meteo', String(s.sessioni_provvisorie ?? 0)); r('Letture Tesla del mese', `${s.letture_mese ?? 0} su ${s.letture_massimo ?? 0}, ${num(s.costo_letture_mese_eur ?? 0, 2)} € prima dello sconto`); if (s.registrazioni_iphone) r('Registrazioni iPhone convalidate', `${s.iphone_convalidate} / ${s.registrazioni_iphone}`); r('Archivio', `${num(s.archivio_mb)} MB`);
   const rt = s.ritardo_tesla; if (rt) r('Ritardo di arrivo Tesla, mediana / massimo', `${num(rt.mediana_s)} s / ${num(rt.massimo_s)} s`);
   for (const x of s.scarto_auto_telefono ?? []) r(`Scarto auto-telefono, ${x.viaggio}`, `${segno(x.scarto_s)} s`);
   P.append(dl, el('p', { class: 'nota' }, "Ogni misura è collocata nel punto in cui era l'auto quando è stata presa. Il ritardo di arrivo non sposta i punti."), el('h3', {}, 'Perché un valore viene segnato'));
