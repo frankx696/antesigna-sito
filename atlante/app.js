@@ -56,122 +56,194 @@ async function avvio() {
 }
 
 /* ---------- livelli ---------- */
-const POCHE = 5;      // giornate sotto cui un tratto è disegnato sottile; ipotesi da confermare, la stessa soglia della nota «poche giornate»
+const POCHE = 5;      // giornate sotto cui un risultato è solo indicativo; ipotesi da confermare
 const BLU = ['#0f4a96', '#1b64be', '#338ced', '#6aabf1', '#9dc8f7', '#cce3fd'];
 const ARANCIO = ['#7a2f08', '#b04a12', '#e76624', '#f08d57', '#f6b48f', '#fbdccb'];
-const DIV = ['#338ced', '#2a6bb0', '#2f4d6d', '#4a4a4a', '#70403f', '#b04f50', '#eb6263'];
-// righe passaggi: 0 tratto 1 sessione 2 verso 3 t 4 temp 5 comune 6 anomalia 7 inc 8 km/h 9 luce 10 el 11 min_da_sole 12 qualità 13 copertura
+const DIV = ['#1f6fe0', '#5f9fee', '#aecbf2', '#dcdee1', '#f4bfb2', '#ee8571', '#dd3b34'];      // centro chiaro: sul fondo scuro si vede anche dove la differenza è zero
+const GRIGIO = '#8b929c', MAIUSC = (s) => s[0].toUpperCase() + s.slice(1), QUANTE = (n, a, b) => `${n} ${n === 1 ? a : b}`;
+// tipo: calore = superficie stimata, punti = singole misure, strade = colore sulla strada fatta, tratti = risultati per tratto della rete mappata
 const LIV = {
-  temp: { nome: 'Temperatura riportata', u: '°C', col: 4, una: true, scala: BLU, nota: 'Valore del veicolo, ognuno al suo orario.' },
-  comune: { nome: "Temperatura all'ora comune", u: '°C', col: 5, una: true, scala: BLU, nota: "Stima: riportata all'ora centrale della sessione." },
-  rel: { nome: 'Più freddo o più caldo del resto del viaggio', u: '°C', col: 14, scala: DIV, div: true, nota: "Ora comune meno mediana della stessa sessione. Dipende anche dalle strade percorse." },
-  anom: { nome: 'Scarto dal riferimento meteo', u: '°C', col: 6, scala: DIV, div: true, nota: 'Auto meno stazione osservata, stesso istante. Contiene anche dislivello ed errore del sensore.' },
-  vel: { nome: 'Velocità', u: 'km/h', col: 8, d: 0, scala: ARANCIO, nota: 'Media dei passaggi.' },
+  calore: { tipo: 'calore', nome: 'Zone più calde e più fredde', u: '°C', scala: DIV, div: true },
+  temp: { tipo: 'punti', nome: 'Temperatura misurata', u: '°C', scala: BLU },
+  vel: { tipo: 'strade', nome: 'Velocità media', u: 'km/h', scala: ARANCIO, col: 5 },
+  freq: { tipo: 'strade', nome: 'Strade più percorse', u: 'passaggi', scala: BLU.slice(1), col: 4 },
   acc: { nome: 'Accelerazione', u: 'm/s²', din: 3, scala: ARANCIO }, dec: { nome: 'Decelerazione', u: 'm/s²', din: 4, scala: ARANCIO },
   sin: { nome: 'Curva a sinistra', u: 'm/s²', din: 5, scala: ARANCIO }, des: { nome: 'Curva a destra', u: 'm/s²', din: 6, scala: ARANCIO },
-  quota: { nome: 'Quota', u: 'm', tr: 'quota', d: 0, scala: BLU, nota: 'Modello del terreno a circa 30 m, non misurata dal viaggio.' },
-  pend: { nome: 'Pendenza', u: '%', tr: 'pend', scala: DIV, div: true, nota: 'Dal modello del terreno, nel verso di OpenStreetMap. Ponti e gallerie esclusi.' },
 };
-let D, mappa, scelto = { liv: 'rel', ses: '', fascia: '', regime: '', stagione: '', verso: '', dubbi: true }, valori = new Map(), cursore;
-const STAG = { inverno: [12, 1, 2], primavera: [3, 4, 5], estate: [6, 7, 8], autunno: [9, 10, 11] };
-
-function filtrate() {
-  return D.sessioni.map((s, i) => ({ s, i })).filter(({ s, i }) => (scelto.ses === '' || i === +scelto.ses) && (!scelto.fascia || s.fascia === scelto.fascia)
-    && (!scelto.regime || s.contesto.regime === scelto.regime) && (!scelto.stagione || STAG[scelto.stagione].includes(s.mese))).map((x) => x.i);
-}
-function calcola() {
-  const L = LIV[scelto.liv]; valori = new Map(); let giorni = new Set();
-  if (L.an) for (const [i, v] of Object.entries(L.an.valori)) { if (v != null && D.tratti[i]) { const g = L.an.supporto?.[i]; valori.set(+i, { v, g, poco: g != null && g < POCHE }); } }
-  else if (L.tr) D.tratti.forEach((t, i) => t[L.tr] != null && valori.set(i, { v: t[L.tr], n: 1 }));
-  else if (L.din) {
-    const per = Map.groupBy ? Map.groupBy(D.dinamica, (r) => r[0]) : raggruppa(D.dinamica, (r) => r[0]);
-    for (const [i, r] of per) valori.set(i, { v: media(r.map((x) => x[L.din])), n: r.length });
-  } else {
-    const ok = new Set(filtrate());
-    const buone = D.passaggi.filter((r) => ok.has(r[1]) && r[L.col] != null && (!scelto.verso || r[2] === +scelto.verso) && (!scelto.dubbi || !(r[12] & D.maschera)));
-    for (const [i, r] of raggruppa(buone, (x) => x[0])) {
-      // prima la media nella giornata, poi fra giornate: ripassare non aumenta il peso
-      const g = [...raggruppa(r, (x) => D.sessioni[x[1]].giorno).entries()];
-      g.forEach(([d]) => giorni.add(d));
-      valori.set(i, { v: media(g.map(([, q]) => media(q.map((x) => x[L.col])))), n: r.length, g: g.length });
-    }
-  }
-  return giorni.size;
-}
+const MOTIVI = { avvio: 'Primi 10 minuti dopo una sosta: il termometro si sta ancora adeguando.', attesa: 'In attesa dei dati ARPA di quell’ora, che arrivano dopo qualche ora.', lontano: 'Troppo lontano dalle stazioni usate per la media della zona.', gps: 'Posizione poco precisa.', 'senza temperatura': 'Senza temperatura.' };
+let D, mappa, scelto = { liv: 'calore', cond: 0, viaggio: '' }, valori = new Map(), cursore, P = [], scalaCalore = 1;
 const raggruppa = (a, f) => { const m = new Map(); for (const x of a) { const k = f(x); m.has(k) ? m.get(k).push(x) : m.set(k, [x]); } return m; };
+const etichetta = (m) => `${MAIUSC(m.fascia)}, ${m.cielo ?? 'ogni cielo'}`;
+const diCondizione = (p, m) => p.fascia === m.fascia && (m.cielo == null || p.cielo === m.cielo);
+
+function preparaMappa() {
+  const auto = D.calore?.auto?.scostamento ?? 0;
+  D.viaggi.forEach((v, k) => { const p = v.profilo; (p.lat ?? []).forEach((lat, i) => lat != null && P.push({ k, i, c: [p.lon[i], lat], t: p.t[i], temp: p.temp[i], v: p.v[i], quota: p.quota?.[i], grezzo: p.scarto?.[i] ?? null, scarto: p.scarto?.[i] == null ? null : p.scarto[i] - auto, motivo: p.motivo?.[i] ?? 'attesa', fascia: p.fascia?.[i], cielo: p.cielo?.[i] })); });
+  const M = D.calore?.mappe ?? [];
+  scelto.cond = Math.max(0, M.reduce((b, m, i) => m.cielo != null && (b < 0 || m.giornate > M[b].giornate) ? i : b, -1));
+  const a = [...M.flatMap((m) => m.v.map((x) => Math.abs(x) / 10)), ...P.filter((p) => !p.motivo).map((p) => Math.abs(p.scarto))].sort((x, y) => x - y);
+  scalaCalore = Math.max(1, Math.ceil((a[Math.ceil(a.length * 0.98) - 1] ?? 1) * 2) / 2);      // la stessa per tutte le condizioni, così si confrontano a occhio
+}
+const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+function colore(scala, q) { const x = Math.min(1, Math.max(0, q)) * (scala.length - 1), i = Math.min(scala.length - 2, Math.floor(x)), a = rgb(scala[i]), b = rgb(scala[i + 1]); return a.map((v, k) => Math.round(v + (b[k] - v) * (x - i))); }
+
+/* La superficie stimata: un'immagine ogni 256 x 256 celle. Più è incerta, più è trasparente. */
+const KY = 111132, KX = 111320 * Math.cos(45.13 * Math.PI / 180), LL = (x, y) => [x / KX + 7.8, y / KY + 45.13];      // come in base.py
+let fogli = [];
+function superficie(m) {
+  for (const id of fogli) { mappa.removeLayer(id); mappa.removeSource(id); } fogli = [];
+  if (!m) return;
+  const N = 256, C = D.calore, L = C.lato, prima = mappa.getLayer('traccia') ? 'traccia' : undefined;
+  for (const [k, q] of raggruppa(m.i.map((c, j) => [C.celle[0][c], C.celle[1][c], m.v[j] / 10, m.sd[j] / 10]), ([x, y]) => `${Math.floor(x / N)}_${Math.floor(y / N)}`)) {
+    const [bx, by] = k.split('_').map(Number), t = document.createElement('canvas'); t.width = t.height = N + 2;       // un bordo vuoto: i margini sfumano
+    const g = t.getContext('2d'), im = g.createImageData(N + 2, N + 2);
+    for (const [x, y, v, sd] of q) { const o = 4 * ((N - (y - by * N)) * (N + 2) + x - bx * N + 1), r = colore(DIV, 0.5 + v / scalaCalore / 2); im.data.set([...r, Math.round(255 * Math.min(0.85, Math.max(0.3, 1.45 - 1.15 * sd)))], o); }
+    g.putImageData(im, 0, 0);
+    const x0 = (bx * N - 1) * L, y0 = (by * N - 1) * L, x1 = x0 + (N + 2) * L, y1 = y0 + (N + 2) * L, id = `calore${k}`;
+    mappa.addSource(id, { type: 'image', url: t.toDataURL(), coordinates: [LL(x0, y1), LL(x1, y1), LL(x1, y0), LL(x0, y0)] });
+    mappa.addLayer({ id, type: 'raster', source: id, paint: { 'raster-resampling': 'linear', 'raster-fade-duration': 0 } }, prima); fogli.push(id);
+  }
+}
+const fc = (features) => ({ type: 'FeatureCollection', features });
+const colora = (a, b, scala) => ['interpolate', ['linear'], ['to-number', ['get', 'v']], ...scala.flatMap((c, i) => [a + (b - a) * i / (scala.length - 1), c])];
+
+function calcolaTratti(L) {
+  valori = new Map();
+  if (L.an) for (const [i, v] of Object.entries(L.an.valori)) { if (v != null && D.tratti[i]) { const g = L.an.supporto?.[i]; valori.set(+i, { v, g, poco: g != null && g < POCHE }); } }
+  else for (const [i, r] of raggruppa(D.dinamica, (r) => r[0])) valori.set(i, { v: media(r.map((x) => x[L.din])), n: r.length });
+}
+function legenda(L, a, b, d, ...note) {
+  const f = L.div ? segno : num, c = (a + b) / 2;
+  $('#legenda').replaceChildren(el('b', {}, `${L.nome} (${L.u})`), ...(a == null ? [] : [el('div', { class: 'barra', style: `background:linear-gradient(90deg,${L.scala.join(',')})` }),
+    el('div', { class: 'tacche' }, el('span', {}, f(a, d)), el('span', {}, L.tipo === 'calore' ? 'media della zona' : Number.isInteger(c) || d ? f(c, d) : ''), el('span', {}, f(b, d)))]), ...note.filter(Boolean));
+}
+const nota = (t) => el('p', {}, t), segnino = (cl, t) => el('p', { class: 'segno' }, el('i', { class: cl }), t);
+function estremi(v, minimo) { v.sort((x, y) => x - y); let a = v[Math.floor(v.length * 0.02)], b = v[Math.ceil(v.length * 0.98) - 1]; if (b - a < minimo) { const m = (a + b) / 2; a = m - minimo / 2; b = m + minimo / 2; } return [a, b]; }
 
 function disegna() {
-  const L = LIV[scelto.liv];
-  if (L.una && scelto.ses === '') { scelto.ses = String(D.sessioni.length - 1); $('#sessione').value = scelto.ses; }
-  applicabili(L);
-  const giorni = calcola(), v = [...valori.values()].map((x) => x.v).sort((a, b) => a - b);
-  let a = v[Math.floor(v.length * 0.02)] ?? 0, b = v[Math.ceil(v.length * 0.98) - 1] ?? 1;
-  if (L.div) { b = Math.max(Math.abs(a), Math.abs(b), L.an && L.u !== '°C' ? 1e-6 : 0.5); a = -b; } else if (b - a < (L.an ? 1e-6 : 1)) { const m = (a + b) / 2; a = m - 0.5; b = m + 0.5; }
-  const rampa = L.scala.flatMap((c, i) => [a + (b - a) * i / (L.scala.length - 1), c]);
-  if (mappa?.getSource('tratti')) {
-    mappa.getSource('tratti').setData({ type: 'FeatureCollection', features: D.tratti.map((t, i) => ({ type: 'Feature', id: i, geometry: { type: 'LineString', coordinates: t.g }, properties: { v: valori.get(i)?.v ?? null, poco: valori.get(i)?.poco ? 1 : L.an && !valori.has(i) ? 2 : 0 } })) });
-    mappa.setPaintProperty('valori', 'line-color', ['case', ['==', ['get', 'v'], null], 'rgba(130,136,145,.35)', ['interpolate', ['linear'], ['to-number', ['get', 'v']], ...rampa]]);
+  const L = LIV[scelto.liv], C = D.calore, M = C?.mappe ?? [], m = L.tipo === 'calore' ? M[scelto.cond] : null;
+  comando(L); $('#scheda').hidden = true;
+  if (!mappa?.getSource('punti')) return;
+  superficie(m);
+  let punti = [], linee = [], tratti = [], e = null;
+  if (L.tipo === 'calore') {
+    punti = P.map((p, n) => ({ p, n, v: m && !p.motivo && diCondizione(p, m) ? p.scarto : null, dentro: m && diCondizione(p, m) }));
+    e = [-scalaCalore, scalaCalore];
+    if (!m) legenda(L, null, null, 1, nota(P.length ? 'Nessuna misura utilizzabile ancora: servono i dati ARPA dell’ora del viaggio, che arrivano dopo qualche ora.' : 'Nessun viaggio ancora.'));
+    else legenda(L, ...e, 1, nota(`${QUANTE(m.viaggi, 'viaggio', 'viaggi')} in ${QUANTE(m.giornate, 'giornata', 'giornate')}.${m.giornate < POCHE ? ' Ancora poche: solo indicativo.' : ''}`),
+      comeFatta(m));
+  } else if (L.tipo === 'punti') {
+    punti = P.map((p, n) => ({ p, n, v: scelto.viaggio === '' || p.k === +scelto.viaggio ? p.temp : null }));
+    const v = punti.map((x) => x.v).filter((x) => x != null); e = v.length ? estremi(v, 2) : null;
+    e ? legenda(L, ...e, 1, nota(scelto.viaggio === '' ? 'Tutti i viaggi, ognuno con il tempo di quel giorno: non dice da solo quali luoghi sono più caldi.' : 'Valore letto dall’auto, nel punto in cui era.')) : legenda(L, null, null, 1, nota('Nessuna misura.'));
+  } else if (L.tipo === 'strade') {
+    linee = (C?.strade ?? []).filter((r) => r[L.col] != null); const v = linee.map((r) => r[L.col]);
+    e = v.length ? (L.col === 4 ? [1, Math.max(2, ...v)] : estremi(v, 10)) : null;
+    const uno = L.col === 4 && Math.max(...v) === 1, incerti = linee.some((r) => !r[6]);
+    e ? legenda(L, ...e, 0, nota(L.col === 4 ? `${uno ? 'Per ora un solo passaggio ovunque. ' : ''}Conta i passaggi, non le letture né le soste.` : 'Strada fatta diviso tempo fra due letture, semafori compresi. Media dei passaggi.'), incerti ? nota('Tratteggio: percorso incerto, disegnato dritto.') : '') : legenda(L, null, null, 0, nota('Nessun viaggio.'));
+  } else {
+    calcolaTratti(L);
+    const v = [...valori.values()].map((x) => x.v).sort((x, y) => x - y), g = [...valori.values()].map((x) => x.g).filter((x) => x != null);
+    if (v.length) { let [a, b] = [v[Math.floor(v.length * 0.02)], v[Math.ceil(v.length * 0.98) - 1]]; if (L.div) { b = Math.max(Math.abs(a), Math.abs(b), L.u !== '°C' ? 1e-6 : 0.5); a = -b; } else if (b - a < 1e-6) { a -= 0.5; b += 0.5; } e = [a, b]; }
+    tratti = D.tratti.map((t, i) => ({ type: 'Feature', id: i, geometry: { type: 'LineString', coordinates: t.g }, properties: { v: valori.get(i)?.v ?? null, poco: valori.get(i)?.poco ? 1 : valori.has(i) ? 0 : 2 } })).filter((t) => t.properties.v != null);
+    const p = [...valori.values()].filter((x) => x.poco).length;
+    e ? legenda(L, ...e, v.every(Number.isInteger) || e[1] >= 100 ? 0 : e[1] < 1 ? 2 : 1, nota(L.an ? `${L.stato === 'utilizzabile' ? '' : `Risultato ${L.stato}. `}${valori.size} tratti${g.length ? `, ${Math.min(...g) === Math.max(...g) ? '' : `da ${Math.min(...g)} a `}${Math.max(...g)} giornate ciascuno` : ''}.` : '95° percentile per tratto, banda 0-1 Hz, media dei passaggi.'),
+      p ? nota(`Linea sottile: meno di ${POCHE} giornate (${p} tratti).`) : '', L.nota ? el('details', { class: 'altro' }, el('summary', {}, 'Che cosa mostra'), nota(L.nota)) : '') : legenda(L, null, null, 0, nota('Nessun dato.'));
   }
-  const leg = $('#legenda'); leg.replaceChildren(el('b', {}, `${L.nome} (${L.u})`));
-  if (!v.length) { leg.append(el('p', {}, L.din ? 'Nessuna registrazione iPhone convalidata.' : 'Nessun dato con questi filtri.')); return; }
-  const f = L.div ? segno : num, d = L.d ?? (!L.an ? 1 : v.every(Number.isInteger) || b >= 100 ? 0 : b < 1 ? 2 : 1), c = (a + b) / 2;
-  leg.append(el('div', { class: 'barra', style: `background:linear-gradient(90deg,${L.scala.join(',')})` }), el('div', { class: 'tacche' }, el('span', {}, f(a, d)), el('span', {}, f(c, d || Number.isInteger(c) || b >= 100 ? d : 1)), el('span', {}, f(b, d))));
-  if (L.an) {
-    const g = [...valori.values()].map((x) => x.g).filter((x) => x != null), p = [...valori.values()].filter((x) => x.poco).length;
-    leg.append(el('p', {}, `${L.stato === 'utilizzabile' ? '' : `Risultato ${L.stato}. `}${valori.size} tratti${g.length ? `, ${Math.min(...g) === Math.max(...g) ? '' : `da ${Math.min(...g)} a `}${Math.max(...g)} giornate ciascuno` : ''}.`),
-      p ? el('p', { class: 'sottili' }, `Linea sottile: meno di ${POCHE} giornate (${p} tratti).`) : '', el('details', { class: 'altro' }, el('summary', {}, 'Che cosa mostra'), el('p', {}, L.nota ?? ''), el('p', {}, 'Filo grigio: nessun valore. Sessione e filtri non si applicano.')));
-    return;
-  }
-  leg.append(el('p', {}, (L.nota ?? '95° percentile per tratto, banda 0-1 Hz, media dei passaggi.') + (L.tr || L.din ? '' : ` ${valori.size} tratti, ${giorni} ${giorni === 1 ? 'giornata' : 'giornate'}.${giorni < 5 && !L.una ? ' Poche giornate: solo indicativo.' : ''}`)));
-  if (!L.tr) leg.append(el('p', {}, 'Grigio: nessun valore utilizzabile.'));
+  mappa.getSource('punti').setData(fc(punti.map(({ p, n, v, dentro }) => ({ type: 'Feature', id: n, geometry: { type: 'Point', coordinates: p.c }, properties: { v, r: v != null ? 2 : dentro ? 1 : 0 } }))));
+  mappa.getSource('strade').setData(fc(linee.map((r, i) => ({ type: 'Feature', id: i, geometry: { type: 'LineString', coordinates: [[r[0], r[1]], [r[2], r[3]]] }, properties: { v: r[L.col], n: r[4], vel: r[5], ok: r[6] } }))));
+  mappa.getSource('tratti').setData(fc(tratti));
+  const col = e ? ['case', ['==', ['get', 'v'], null], 'rgba(0,0,0,0)', colora(...e, L.scala)] : 'rgba(0,0,0,0)';
+  mappa.setPaintProperty('punti', 'circle-color', col); for (const k of ['strade', 'incerte', 'valori']) mappa.setPaintProperty(k, 'line-color', col);
+  mappa.setPaintProperty('traccia', 'line-opacity', L.tipo === 'strade' ? 0 : 0.55);
 }
-
-// una mappa già calcolata su tutte le giornate non si può filtrare qui: i comandi si spengono invece di fingere un effetto
-function applicabili(L) {
-  const fisso = !!(L.an || L.tr || L.din);
-  $('#sessione').disabled = fisso; $('#sessione').value = fisso ? '' : scelto.ses;
-  document.querySelectorAll('#filtri select, #filtri input').forEach((x) => x.disabled = fisso);
-  const n = $('#nofiltri'); if (n) n.hidden = !fisso;
+function comeFatta(m) {
+  const C = D.calore, Q = C.prova?.metodi ?? {}, fasce = ['giorno', 'alba o tramonto', 'notte'].filter((f) => !C.mappe.some((x) => x.fascia === f)), cieli = ['sereno calmo', 'sereno ventilato', 'coperto calmo', 'coperto ventilato', 'nebbia'].filter((c) => !C.mappe.some((x) => x.cielo === c));
+  const d = el('details', { class: 'altro' }, el('summary', {}, 'Come si legge'), segnino('pieno', 'misura dell’auto'), segnino('sfuma', 'stima: più è sbiadita, più è incerta'), segnino('vuoto', 'misura non usata qui: toccala per sapere perché'),
+    nota(`Ogni valore è la temperatura dell’auto meno la media di ${C.stazioni} stazioni ARPA dei dintorni nello stesso istante, riferita a ${C.quota_zona} m di quota. Così viaggi di giorni diversi si possono confrontare.`),
+    nota('Con poche giornate la stima è prudente: resta più vicina alla media delle singole misure.'),
+    nota(`Lo scarto è quello totale: comprende l’effetto della quota. Tolto lo scostamento stimato del termometro dell’auto: ${segno(C.auto.scostamento)} °C, incerto di ±${num(C.auto.sd)}.`),
+    nota(`Il colore segue la strada fra due misure e si allarga al massimo di ${C.banda} m per lato, meno dove il terreno sale o scende.`));
+  if (Q.piano?.tratti != null) d.append(nota(`Prova su tratti tenuti nascosti (${QUANTE(C.prova.giornate, 'giornata', 'giornate')}), errore in °C:`), el('table', {}, ...Object.entries(C.metodi).filter(([k]) => Q[k]?.tratti != null).map(([k, t]) => el('tr', {}, el('td', {}, k === C.metodo ? el('b', {}, `${MAIUSC(t)} (in uso)`) : MAIUSC(t)), el('td', { class: 'n' }, num(Q[k].tratti, 2))))),
+    nota(C.prova.giornate < C.scelta ? `Quota e forma del terreno entrano da sole nella stima quando, con almeno ${C.scelta} giornate, sbagliano meno del metodo semplice.` : 'Si usa il metodo più semplice, salvo che uno più complesso sbagli nettamente meno.'));
+  if (fasce.length || cieli.length) d.append(nota(`Ancora senza misure utili: ${[...fasce, ...cieli].join(', ')}.`));
+  return d;
 }
-function apriLivello(id) { scelto.liv = `analisi:${id}`; $('#livello').value = scelto.liv; $('#scheda').hidden = true; disegna(); vista('mappa'); }
+// il secondo comando cambia con la grandezza: condizione per le mappe di calore, viaggio per le misure
+function comando(L) {
+  const s = $('#sessione'), M = D.calore?.mappe ?? [];
+  s.hidden = !(L.tipo === 'calore' && M.length || L.tipo === 'punti');
+  if (s.hidden) return;
+  s.setAttribute('aria-label', L.tipo === 'calore' ? 'Condizione' : 'Viaggio');
+  s.replaceChildren(...(L.tipo === 'calore' ? M.map((m, i) => new Option(`${etichetta(m)} (${QUANTE(m.giornate, 'giornata', 'giornate')})`, i)) : [new Option('Tutti i viaggi', ''), ...D.viaggi.map((v, i) => new Option(v.etichetta, i)).reverse()]));
+  s.value = String(L.tipo === 'calore' ? scelto.cond : scelto.viaggio);
+}
+function apriLivello(id) { scelto.liv = `analisi:${id}`; $('#livello').value = scelto.liv; disegna(); vista('mappa'); }
 
+function foglio(titolo, sotto, ...resto) {
+  $('#scheda').replaceChildren(el('button', { class: 'chiudi', type: 'button', onclick: () => $('#scheda').hidden = true }, 'Chiudi'), el('h2', {}, titolo), sotto ? el('p', { class: 'nota' }, sotto) : '', ...resto);
+  $('#scheda').hidden = false; $('#scheda').scrollTop = 0;
+}
+const elenco = (...r) => { const dl = el('dl'); for (const [a, b] of r.filter(Boolean)) dl.append(el('dt', {}, a), el('dd', {}, b)); return dl; };
+function schedaPunto(p) {
+  foglio(`${num(p.temp)} °C`, `Misura dell’auto, ${ora(p.t)}`, elenco(!D.calore?.sospesa && p.scarto != null && ['Rispetto alla media della zona', `${segno(p.scarto)} °C`], ['Quota del terreno', `${num(p.quota, 0)} m`], ['Velocità', `${num(p.v, 0)} km/h`], p.cielo && ['Condizione', `${p.fascia}, ${p.cielo}`]),
+    p.motivo && !D.calore?.sospesa ? el('p', { class: 'nota' }, `Non usata per la mappa di calore. ${MOTIVI[p.motivo] ?? ''}`) : '', el('p', {}, el('button', { type: 'button', onclick: () => { unViaggio(D.viaggi[p.k]); vista('viaggi'); } }, 'Apri il viaggio')));
+}
+function schedaCella(lng, lat) {
+  const C = D.calore, m = C?.mappe[scelto.cond]; if (!m) return false;
+  const x = Math.floor((lng - 7.8) * KX / C.lato), y = Math.floor((lat - 45.13) * KY / C.lato), j = m.i.findIndex((c) => C.celle[0][c] === x && C.celle[1][c] === y);
+  if (j < 0) return false;
+  const v = m.v[j] / 10, sd = m.sd[j] / 10;
+  foglio(`${segno(v)} °C`, 'Stima, non misura: quanto è più caldo o più freddo qui rispetto alla media della zona.', elenco(['Condizione', etichetta(m)], ['Incertezza (1 sigma)', `±${num(sd)} °C`], ['Giornate con misure qui', String(m.g[j])], ['Quota del terreno', `${C.celle[2][m.i[j]]} m`]),
+    Math.abs(v) < sd ? el('p', { class: 'nota' }, 'La differenza è più piccola dell’incertezza: qui non si può ancora dire se è più caldo o più freddo.') : '');
+  return true;
+}
 const LUCE = ['sole (senza nuvole)', 'notte', 'ombra del rilievo'];
 function scheda(i) {
   const t = D.tratti[i], r = D.passaggi.filter((x) => x[0] === i).sort((a, b) => b[3] - a[3]), q = valori.get(i), L = LIV[scelto.liv];
-  const dl = el('dl'), riga = (a, b) => dl.append(el('dt', {}, a), el('dd', {}, b));
-  if (q) riga(L.nome, `${(L.div ? segno : num)(q.v, L.d ?? (L.an ? 2 : 1))} ${L.u}`); if (L.an && q?.g != null) riga('Giornate dietro questo valore', q.g < POCHE ? `${q.g}, poche` : String(q.g));
-  riga('Quota del terreno', `${num(t.quota, 0)} m`); if (t.pend != null) riga('Pendenza', `${segno(t.pend)} %`);
-  riga('Lunghezza', `${num(t.lung, 0)} m`); riga('Passaggi / giornate', `${r.length} / ${new Set(r.map((x) => D.sessioni[x[1]].giorno)).size}`);
-  riga('Risoluzione termica effettiva', 'non ancora determinata');
   const tab = el('table', {}, el('tr', {}, ...['Quando', '°C', 'Ora comune', 'km/h', 'Luce', 'Note'].map((x) => el('th', {}, x))));
   for (const x of r.slice(0, 30)) tab.append(el('tr', {}, el('td', {}, ora(x[3])), el('td', {}, num(x[4])), el('td', {}, x[5] == null ? 'n.d.' : `${num(x[5])} ± ${num(x[7])}`), el('td', {}, num(x[8], 0)),
     el('td', {}, LUCE[x[9]]), el('td', {}, D.nomiQ.filter((_, k) => x[12] >> k & 1).join(', '))));
-  $('#scheda').replaceChildren(el('button', { class: 'chiudi', type: 'button', onclick: () => $('#scheda').hidden = true }, 'Chiudi'), el('h2', {}, t.nome || 'Strada senza nome'),
-    el('p', { class: 'nota' }, [t.zona ? `Zona: ${D.zone[t.zona].nome}.` : 'Fuori dalle zone di confronto.', t.ponte ? 'Ponte.' : '', t.galleria ? 'Galleria.' : ''].join(' ')), dl, el('div', { class: 'tab' }, tab),
-    el('p', { class: 'nota' }, '± riguarda solo la correzione temporale (1 sigma), non il sensore.'));
-  $('#scheda').hidden = false; $('#scheda').scrollTop = 0;
+  foglio(t.nome || 'Strada senza nome', [t.zona ? `Zona: ${D.zone[t.zona].nome}.` : 'Fuori dalle zone di confronto.', t.ponte ? 'Ponte.' : '', t.galleria ? 'Galleria.' : ''].join(' '),
+    elenco(q && [L.nome, `${(L.div ? segno : num)(q.v, L.an ? 2 : 1)} ${L.u}`], L.an && q?.g != null && ['Giornate dietro questo valore', q.g < POCHE ? `${q.g}, poche` : String(q.g)], ['Quota del terreno', `${num(t.quota, 0)} m`], t.pend != null && ['Pendenza', `${segno(t.pend)} %`],
+      ['Lunghezza', `${num(t.lung, 0)} m`], ['Passaggi / giornate', `${r.length} / ${new Set(r.map((x) => D.sessioni[x[1]].giorno)).size}`]), el('div', { class: 'tab' }, tab), el('p', { class: 'nota' }, '± riguarda solo la correzione temporale (1 sigma), non il sensore.'));
 }
 
 async function creaMappa() {
   let stile = { version: 8, sources: {}, layers: [{ id: 'fondo', type: 'background', paint: { 'background-color': '#0b0d10' } }] };
-  try { const r = await fetch('https://tiles.openfreemap.org/styles/dark', { signal: AbortSignal.timeout(8000) }); if (r.ok) stile = await r.json(); } catch { /* senza sfondo i tratti restano leggibili */ }
-  const cc = D.tratti.length ? D.tratti.flatMap((t) => t.g) : Object.values(D.zone).flatMap((z) => z.confine.flat());
+  try { const r = await fetch('https://tiles.openfreemap.org/styles/dark', { signal: AbortSignal.timeout(8000) }); if (r.ok) stile = await r.json(); } catch { /* senza sfondo i dati restano leggibili */ }
+  const cc = P.length ? P.map((p) => p.c) : Object.values(D.zone).flatMap((z) => z.confine.flat());
   const lim = cc.reduce((b, [x, y]) => [Math.min(b[0], x), Math.min(b[1], y), Math.max(b[2], x), Math.max(b[3], y)], [180, 90, -180, -90]);
-  mappa = new maplibregl.Map({ container: 'mappa', style: stile, bounds: lim, fitBoundsOptions: { padding: { top: 120, bottom: 150, left: 30, right: 30 } }, maxPitch: 75, attributionControl: { compact: true, customAttribution: 'Rilievo: Terrain Tiles (Mapzen, AWS)' } });
+  mappa = new maplibregl.Map({ container: 'mappa', style: stile, bounds: lim, fitBoundsOptions: { padding: { top: 120, bottom: 190, left: 24, right: 24 } }, maxPitch: 75, attributionControl: { compact: true, customAttribution: 'Rilievo: Terrain Tiles (Mapzen, AWS). Temperature della zona: Arpa Piemonte' } });
   mappa.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-right');
   await new Promise((ok) => mappa.once('style.load', ok));
   document.querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show');
   const dem = { type: 'raster-dem', tiles: ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'], encoding: 'terrarium', tileSize: 256, maxzoom: 13 };
   mappa.addSource('dem', dem); mappa.addSource('dem2', dem);
-  const primaEtichetta = mappa.getStyle().layers.find((l) => l.type === 'symbol')?.id;
+  for (const l of mappa.getStyle().layers) {                       // lo sfondo scuro è pensato per scomparire: qui strade e paesi servono a orientarsi
+    if (l.type === 'symbol' && l.layout?.['text-field']) { mappa.setPaintProperty(l.id, 'text-color', '#d3d8df'); mappa.setPaintProperty(l.id, 'text-halo-color', '#0b0d10'); mappa.setPaintProperty(l.id, 'text-halo-width', 1.4); }
+    else if (l.type === 'line' && /highway|road|motorway|street/.test(l.id) && !/casing/.test(l.id)) mappa.setPaintProperty(l.id, 'line-color', '#4a515c');
+  }
+  const primaEtichetta = mappa.getStyle().layers.find((l) => l.type === 'symbol')?.id, scritte = mappa.getStyle().layers.find((l) => l.type === 'symbol' && /^(highway_name|place)/.test(l.id))?.id ?? primaEtichetta, vuoto = { type: 'geojson', data: fc([]) }, tondo = { 'line-cap': 'round', 'line-join': 'round' };
   mappa.addLayer({ id: 'ombre', type: 'hillshade', source: 'dem2', paint: { 'hillshade-exaggeration': 0.6, 'hillshade-shadow-color': '#000', 'hillshade-highlight-color': '#7d8896', 'hillshade-accent-color': '#000' } }, primaEtichetta);
-  mappa.addSource('zone', { type: 'geojson', data: { type: 'FeatureCollection', features: Object.values(D.zone).map((z) => ({ type: 'Feature', properties: {}, geometry: { type: 'MultiLineString', coordinates: z.confine } })) } });
-  mappa.addLayer({ id: 'zone', type: 'line', source: 'zone', paint: { 'line-color': '#a3a9b2', 'line-width': 1, 'line-dasharray': [3, 3], 'line-opacity': 0.6 } });
-  mappa.addSource('tratti', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
-  const spesso = (w) => ['match', ['get', 'poco'], 1, w * 0.4, 2, w * 0.15, w], largo = (k) => ['interpolate', ['linear'], ['zoom'], 10, spesso(3 * k), 14, spesso(7 * k), 17, spesso(16 * k)];
-  mappa.addLayer({ id: 'bordo', type: 'line', source: 'tratti', layout: { 'line-cap': 'round' }, paint: { 'line-color': '#000', 'line-width': largo(1.45) } });
-  mappa.addLayer({ id: 'valori', type: 'line', source: 'tratti', paint: { 'line-width': largo(1), 'line-color': '#888' } });
-  mappa.on('click', (e) => { const r = 14, f = mappa.queryRenderedFeatures([[e.point.x - r, e.point.y - r], [e.point.x + r, e.point.y + r]], { layers: ['valori'] })[0]; f ? scheda(f.id) : $('#scheda').hidden = true; });
+  mappa.addSource('percorsi', { type: 'geojson', data: fc([{ type: 'Feature', properties: {}, geometry: { type: 'MultiLineString', coordinates: (D.calore?.strade ?? []).map((r) => [[r[0], r[1]], [r[2], r[3]]]) } }]) });
+  for (const k of ['strade', 'tratti', 'punti']) mappa.addSource(k, vuoto);
+  const z = (...v) => ['interpolate', ['linear'], ['zoom'], ...v], spesso = (w) => ['match', ['get', 'poco'], 1, w * 0.4, w];
+  mappa.addLayer({ id: 'traccia', type: 'line', source: 'percorsi', layout: tondo, paint: { 'line-color': '#c3c9d2', 'line-width': z(9, 0.8, 14, 1.6) } }, scritte);
+  mappa.addLayer({ id: 'strade', type: 'line', source: 'strade', filter: ['==', ['get', 'ok'], 1], layout: tondo, paint: { 'line-width': z(9, 2.5, 12, 4, 15, 9), 'line-color': GRIGIO } }, scritte);
+  mappa.addLayer({ id: 'incerte', type: 'line', source: 'strade', filter: ['==', ['get', 'ok'], 0], paint: { 'line-width': z(9, 2, 12, 3, 15, 6), 'line-color': GRIGIO, 'line-dasharray': [2, 2] } }, scritte);
+  mappa.addLayer({ id: 'valori', type: 'line', source: 'tratti', layout: tondo, paint: { 'line-width': z(10, spesso(3), 14, spesso(7), 17, spesso(16)), 'line-color': GRIGIO } });
+  const pieno = ['==', ['get', 'r'], 2];
+  mappa.addLayer({ id: 'punti', type: 'circle', source: 'punti', layout: { 'circle-sort-key': ['get', 'r'] }, paint: { 'circle-radius': z(9, ['case', pieno, 1.8, 1], 12, ['case', pieno, 3.4, 1.8], 15, ['case', pieno, 6.5, 3.6]), 'circle-color': GRIGIO,
+    'circle-stroke-width': ['case', pieno, 1.2, 1], 'circle-stroke-color': ['case', pieno, '#0b0d10', '#aab1bb'], 'circle-stroke-opacity': ['match', ['get', 'r'], 2, 0.95, 1, 0.9, 0.45] } });
+  mappa.on('click', (e) => {
+    const r = 14, box = [[e.point.x - r, e.point.y - r], [e.point.x + r, e.point.y + r]], sotto = (l) => mappa.queryRenderedFeatures(box, { layers: l });
+    const d = (f) => { const q = mappa.project(f.geometry.coordinates); return Math.hypot(q.x - e.point.x, q.y - e.point.y); }, L = LIV[scelto.liv];
+    if (L.tipo === 'strade') { const f = sotto(['strade', 'incerte'])[0]; return f ? foglio(QUANTE(f.properties.n, 'passaggio', 'passaggi'), f.properties.ok ? '' : 'Percorso incerto: qui la linea è disegnata dritta.', elenco(['Velocità media', f.properties.vel == null ? 'non disponibile' : `${f.properties.vel} km/h`])) : $('#scheda').hidden = true; }
+    if (!L.tipo) { const f = sotto(['valori'])[0]; return f ? scheda(f.id) : $('#scheda').hidden = true; }
+    const f = sotto(['punti']).sort((a, b) => d(a) - d(b))[0];
+    if (f) schedaPunto(P[f.id]); else if (!(L.tipo === 'calore' && schedaCella(e.lngLat.lng, e.lngLat.lat))) $('#scheda').hidden = true;
+  });
   $('#b3d').onclick = () => {
     const su = $('#b3d').getAttribute('aria-pressed') !== 'true'; $('#b3d').setAttribute('aria-pressed', su);
     mappa.setTerrain(su ? { source: 'dem', exaggeration: 1 } : null); mappa.easeTo({ pitch: su ? 62 : 0, bearing: su ? -25 : 0, duration: 800 });
@@ -218,13 +290,13 @@ function unViaggio(v) {
   P.append(let_);
   if (p.s) for (const [k, t, c, u, d] of [['temp', 'Temperatura riportata dal veicolo (°C)', '#338ced', '°C', 1], ['quota', 'Quota del terreno (m)', '#00a888', 'm', 0], ['v', 'Velocità (km/h)', '#e76624', 'km/h', 0]]) {
     const x = p[k] && grafico(p, k, c, u, d, cur); if (x) { g.push(x); P.append(el('h3', {}, t), x); } }
-  P.append(el('div', { style: 'display:flex;gap:12px;align-items:center' }, b, slider), !v.sessioni.length ? el('p', { class: 'nota' }, 'Viaggio fuori dalle strade mappate: le misure sono conservate, ma non entrano nella mappa e nelle analisi.') : el('p', {}, el('button', { type: 'button', onclick: () => {
-    if (LIV[scelto.liv].an) { scelto.liv = 'rel'; $('#livello').value = 'rel'; }
-    scelto.ses = String(D.sessioni.findIndex((s) => s.id === v.sessioni[0])); $('#sessione').value = scelto.ses; disegna(); vista('mappa');
-    if (p.lon) mappa.fitBounds([[Math.min(...p.lon), Math.min(...p.lat)], [Math.max(...p.lon), Math.max(...p.lat)]], { padding: 90 }); } }, 'Vedi sulla mappa')));
+  P.append(el('div', { style: 'display:flex;gap:12px;align-items:center' }, b, slider), !p.lat?.length ? '' : el('p', {}, el('button', { type: 'button', onclick: () => {
+    scelto.liv = 'temp'; $('#livello').value = 'temp'; scelto.viaggio = String(D.viaggi.indexOf(v)); disegna(); vista('mappa');
+    mappa?.fitBounds([[Math.min(...p.lon), Math.min(...p.lat)], [Math.max(...p.lon), Math.max(...p.lat)]], { padding: { top: 120, bottom: 190, left: 30, right: 30 } }); } }, 'Vedi sulla mappa')),
+    v.sessioni.length ? '' : el('p', { class: 'nota' }, 'Viaggio fuori dalle strade fra San Raffaele e Gassino: è sulla mappa, ma non entra nei confronti della pagina Analisi.'));
   const dl = el('dl'), r = (a, b_) => dl.append(el('dt', {}, a), el('dd', {}, b_));
   r('Eventi ricevuti', String(v.eventi)); r('Intervallo mediano', `${num(v.intervallo_mediano_s)} s`); r('Variazioni di temperatura', String(v.variazioni_temp)); r('Interruzioni', String(v.buchi));
-  r('Distanza GPS / velocità', num(v.rapporto_gps_velocita, 2)); r('Percorso riconosciuto sulla rete', `${num(v.agganciati * 100, 0)} %`);
+  r('Distanza GPS / velocità', num(v.rapporto_gps_velocita, 2)); r('Percorso sulle strade di confronto', `${num(v.agganciati * 100, 0)} %`);
   P.append(el('h3', {}, 'Qualità della raccolta'), dl);
   for (const id of v.sessioni) { const s = D.sessioni.find((x) => x.id === id), c = s.correzione; P.append(el('p', { class: 'nota' }, `Sessione delle ${s.ora}, ${s.fascia}, ${s.contesto.regime}. ` + (c.applicata ? `Ora comune: correzione fino a ${num(c.correzione_max)} °C da ${c.baseline}.` : `Ora comune non calcolata: ${c.motivo}.`)
     + (c.disaccordo_c != null ? ` Tratti ripercorsi e stazione differiscono di ${num(c.disaccordo_c)} °C.` : ''))); }
@@ -307,11 +379,8 @@ function vista(v) {
   if (v === 'mappa') mappa?.resize();
 }
 function parti(d) {
-  D = d; D.nomiQ = Object.keys(D.qualita); D.maschera = ['avvio', 'gps', 'parziale'].reduce((m, q) => m | 1 << D.nomiQ.indexOf(q), 0);
-  for (const [, r] of raggruppa(D.passaggi, (x) => x[1])) {      // colonna 14: scarto dalla mediana della sessione, a ora comune
-    const t = r.filter((x) => x[5] != null && !(x[12] & D.maschera)).map((x) => x[5]).sort((a, b) => a - b), m = t.length >= 10 ? t[t.length >> 1] : null;
-    for (const x of r) x[14] = m == null || x[5] == null ? null : x[5] - m;
-  }
+  D = d; D.nomiQ = Object.keys(D.qualita);
+  preparaMappa();
   $('#app').hidden = false; $('#demo').hidden = !D.sintetico && D.sessioni.length > 0;
   if (!D.sintetico) $('#demo').textContent = 'Nessun viaggio ancora: i dati veri compariranno qui da soli.';
   document.querySelectorAll('nav button').forEach((b) => b.onclick = () => vista(b.dataset.v));
@@ -319,16 +388,10 @@ function parti(d) {
   const an = (D.analisi ?? []).filter((a) => a.mappa && Object.keys(a.mappa.valori ?? {}).length), gruppo = el('optgroup', { label: 'Dalle analisi' });
   for (const { id, stato, mappa: m } of an) { const k = `analisi:${id}`; LIV[k] = { nome: m.nome, u: m.unita, an: m, scala: m.divergente ? DIV : BLU, div: m.divergente, stato, nota: m.nota }; gruppo.append(new Option(m.nome, k)); }
   if (an.length) $('#livello').append(gruppo);
-  $('#sessione').append(new Option('Tutte le sessioni', '')); D.sessioni.map((s, i) => [s, i]).reverse().forEach(([s, i]) => $('#sessione').append(new Option(`${s.giorno.split('-').reverse().join('/')} ${s.ora}`, i)));
+  if (!D.calore || D.calore.sospesa) { $('#livello').querySelector('[value=calore]')?.remove(); scelto.liv = 'temp'; if (D.viaggi.length) scelto.viaggio = String(D.viaggi.length - 1); }      // mappe di calore ancora in controllo
   $('#livello').value = scelto.liv;
-  $('#livello').onchange = (e) => { scelto.liv = e.target.value; disegna(); };
-  $('#sessione').onchange = (e) => { scelto.ses = e.target.value; if (e.target.value === '' && LIV[scelto.liv].una) { scelto.liv = 'rel'; $('#livello').value = 'rel'; } disegna(); };
-  const sel = (t, k, o) => el('label', {}, t, el('select', { onchange: (e) => { scelto[k] = e.target.value; disegna(); } }, new Option('Tutto', ''), ...o.map(([a, b]) => new Option(a, b))));
-  const uniq = (f) => [...new Set(D.sessioni.map(f))].sort().map((x) => [x, x]);
-  $('#filtri').append(sel('Momento', 'fascia', uniq((s) => s.fascia)), sel('Meteo', 'regime', uniq((s) => s.contesto.regime)), sel('Stagione', 'stagione', Object.keys(STAG).map((x) => [x, x])), sel('Verso di marcia', 'verso', [['Come in OSM', '1'], ['Opposto', '-1']]),
-    el('label', { class: 'largo' }, (() => { const c = el('input', { type: 'checkbox', onchange: (e) => { scelto.dubbi = e.target.checked; disegna(); } }); c.checked = true; return c; })(), 'Escludi avvio, GPS scarso e tratti parziali'));
-  $('#filtri').prepend(el('p', { id: 'nofiltri', class: 'largo nota', hidden: '' }, 'Sessione e filtri non si applicano alla grandezza scelta: è calcolata su tutti i dati disponibili.'));
-  $('#bfiltri').onclick = () => { const f = $('#filtri'); f.hidden = !f.hidden; $('#bfiltri').setAttribute('aria-expanded', !f.hidden); };
+  $('#livello').onchange = (e) => { scelto.liv = e.target.value; if (scelto.liv === 'temp' && scelto.viaggio === '' && D.viaggi.length) scelto.viaggio = String(D.viaggi.length - 1); disegna(); };
+  $('#sessione').onchange = (e) => { if (LIV[scelto.liv].tipo === 'calore') scelto.cond = +e.target.value; else scelto.viaggio = e.target.value; disegna(); };
   paginaViaggi(); paginaConfronto(); paginaAnalisi($('#analisi'), D.analisi, apriLivello); paginaQualita(); paginaRegistra(); creaMappa();
 }
 avvio();
