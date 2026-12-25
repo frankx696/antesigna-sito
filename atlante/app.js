@@ -70,7 +70,7 @@ const LIV = {
   acc: { nome: 'Accelerazione', u: 'm/s²', din: 3, scala: ARANCIO }, dec: { nome: 'Decelerazione', u: 'm/s²', din: 4, scala: ARANCIO },
   sin: { nome: 'Curva a sinistra', u: 'm/s²', din: 5, scala: ARANCIO }, des: { nome: 'Curva a destra', u: 'm/s²', din: 6, scala: ARANCIO },
 };
-const MOTIVI = { avvio: 'Primi 10 minuti dopo una sosta: il termometro si sta ancora adeguando.', attesa: 'In attesa dei dati ARPA di quell’ora, che arrivano dopo qualche ora.', lontano: 'Troppo lontano dalle stazioni usate per la media della zona.', gps: 'Posizione poco precisa.', 'senza temperatura': 'Senza temperatura.' };
+const MOTIVI = { avvio: 'Primi 10 minuti dopo una sosta: il termometro si sta ancora adeguando.', attesa: 'In attesa dei dati ARPA di quell’ora, che arrivano dopo qualche ora.', lontano: 'Troppo lontano dalle stazioni usate per la media della zona.', gps: 'Posizione poco precisa.', rilievo: 'Quota del terreno non ancora disponibile qui.', 'senza temperatura': 'Senza temperatura.' };
 let D, mappa, scelto = { liv: 'calore', cond: 0, viaggio: '' }, valori = new Map(), cursore, P = [], scalaCalore = 1;
 const raggruppa = (a, f) => { const m = new Map(); for (const x of a) { const k = f(x); m.has(k) ? m.get(k).push(x) : m.set(k, [x]); } return m; };
 const etichetta = (m) => `${MAIUSC(m.fascia)}, ${m.cielo ?? 'ogni cielo'}`;
@@ -97,12 +97,17 @@ function superficie(m) {
   for (const [k, q] of raggruppa(m.i.map((c, j) => [C.celle[0][c], C.celle[1][c], m.v[j] / 10, m.sd[j] / 10]), ([x, y]) => `${Math.floor(x / N)}_${Math.floor(y / N)}`)) {
     const [bx, by] = k.split('_').map(Number), t = document.createElement('canvas'); t.width = t.height = N + 2;       // un bordo vuoto: i margini sfumano
     const g = t.getContext('2d'), im = g.createImageData(N + 2, N + 2);
-    for (const [x, y, v, sd] of q) { const o = 4 * ((N - (y - by * N)) * (N + 2) + x - bx * N + 1), r = colore(DIV, 0.5 + v / scalaCalore / 2); im.data.set([...r, Math.round(255 * Math.min(0.85, Math.max(0.3, 1.45 - 1.15 * sd)))], o); }
+    for (const [x, y, v, sd] of q) { const o = 4 * ((N - (y - by * N)) * (N + 2) + x - bx * N + 1), r = colore(DIV, 0.5 + v / scalaCalore / 2); im.data.set([...r, Math.round(255 * Math.min(0.88, Math.max(0.45, 1.3 - 0.75 * sd)))], o); }
     g.putImageData(im, 0, 0);
     const x0 = (bx * N - 1) * L, y0 = (by * N - 1) * L, x1 = x0 + (N + 2) * L, y1 = y0 + (N + 2) * L, id = `calore${k}`;
     mappa.addSource(id, { type: 'image', url: t.toDataURL(), coordinates: [LL(x0, y1), LL(x1, y1), LL(x1, y0), LL(x0, y0)] });
     mappa.addLayer({ id, type: 'raster', source: id, paint: { 'raster-resampling': 'linear', 'raster-fade-duration': 0 } }, prima); fogli.push(id);
   }
+}
+function inquadra(m) {
+  if (!m?.i.length) return;
+  const C = D.calore, x = m.i.map((c) => C.celle[0][c] * C.lato), y = m.i.map((c) => C.celle[1][c] * C.lato), e = (a) => a.reduce(([p, q], v) => [Math.min(p, v), Math.max(q, v)], [Infinity, -Infinity]), [x0, x1] = e(x), [y0, y1] = e(y);
+  mappa?.fitBounds([LL(x0, y0), LL(x1, y1)], { padding: { top: 130, bottom: 200, left: 24, right: 24 }, maxZoom: 14 });
 }
 const fc = (features) => ({ type: 'FeatureCollection', features });
 const colora = (a, b, scala) => ['interpolate', ['linear'], ['to-number', ['get', 'v']], ...scala.flatMap((c, i) => [a + (b - a) * i / (scala.length - 1), c])];
@@ -129,13 +134,13 @@ function disegna() {
   if (L.tipo === 'calore') {
     punti = P.map((p, n) => ({ p, n, v: m && !p.motivo && diCondizione(p, m) ? p.scarto : null, dentro: m && diCondizione(p, m) }));
     e = [-scalaCalore, scalaCalore];
-    if (!m) legenda(L, null, null, 1, nota(P.length ? 'Nessuna misura utilizzabile ancora: servono i dati ARPA dell’ora del viaggio, che arrivano dopo qualche ora.' : 'Nessun viaggio ancora.'));
+    if (!m) legenda(L, null, null, 1, nota(C?.metodo === 'zona' ? 'Per ora le misure non bastano a distinguere un luogo dall’altro: stimare darebbe più errore che dire «tutto uguale».' : P.length ? 'Nessuna misura utilizzabile ancora: servono i dati ARPA dell’ora del viaggio, che arrivano dopo qualche ora.' : 'Nessun viaggio ancora.'));
     else legenda(L, ...e, 1, nota(`${QUANTE(m.viaggi, 'viaggio', 'viaggi')} in ${QUANTE(m.giornate, 'giornata', 'giornate')}.${m.giornate < POCHE ? ' Ancora poche: solo indicativo.' : ''}`),
       comeFatta(m));
   } else if (L.tipo === 'punti') {
     punti = P.map((p, n) => ({ p, n, v: scelto.viaggio === '' || p.k === +scelto.viaggio ? p.temp : null }));
     const v = punti.map((x) => x.v).filter((x) => x != null); e = v.length ? estremi(v, 2) : null;
-    e ? legenda(L, ...e, 1, nota(scelto.viaggio === '' ? 'Tutti i viaggi, ognuno con il tempo di quel giorno: non dice da solo quali luoghi sono più caldi.' : 'Valore letto dall’auto, nel punto in cui era.')) : legenda(L, null, null, 1, nota('Nessuna misura.'));
+    e ? legenda(L, ...e, 1, nota(scelto.viaggio === '' ? 'Tutti i viaggi, ognuno con il tempo di quel giorno: per confrontare i luoghi usa «Zone più calde e più fredde».' : 'Valore letto dall’auto, nel punto in cui era.')) : legenda(L, null, null, 1, nota('Nessuna misura.'));
   } else if (L.tipo === 'strade') {
     linee = (C?.strade ?? []).filter((r) => r[L.col] != null); const v = linee.map((r) => r[L.col]);
     e = v.length ? (L.col === 4 ? [1, Math.max(2, ...v)] : estremi(v, 10)) : null;
@@ -162,9 +167,9 @@ function comeFatta(m) {
   const d = el('details', { class: 'altro' }, el('summary', {}, 'Come si legge'), segnino('pieno', 'misura dell’auto'), segnino('sfuma', 'stima: più è sbiadita, più è incerta'), segnino('vuoto', 'misura non usata qui: toccala per sapere perché'),
     nota(`Ogni valore è la temperatura dell’auto meno la media di ${C.stazioni} stazioni ARPA dei dintorni nello stesso istante, riferita a ${C.quota_zona} m di quota. Così viaggi di giorni diversi si possono confrontare.`),
     nota('Con poche giornate la stima è prudente: resta più vicina alla media delle singole misure.'),
-    nota(`Lo scarto è quello totale: comprende l’effetto della quota. Tolto lo scostamento stimato del termometro dell’auto: ${segno(C.auto.scostamento)} °C, incerto di ±${num(C.auto.sd)}.`),
+    nota(`Lo scarto è quello totale: comprende l’effetto della quota. Tolto lo scostamento stimato del termometro dell’auto: ${segno(C.auto.scostamento)} °C, incerto di ±${num(C.auto.sd)}. Questa incertezza è già compresa in quella mostrata.`),
     nota(`Il colore segue la strada fra due misure e si allarga al massimo di ${C.banda} m per lato, meno dove il terreno sale o scende.`));
-  if (Q.piano?.tratti != null) d.append(nota(`Prova su tratti tenuti nascosti (${QUANTE(C.prova.giornate, 'giornata', 'giornate')}), errore in °C:`), el('table', {}, ...Object.entries(C.metodi).filter(([k]) => Q[k]?.tratti != null).map(([k, t]) => el('tr', {}, el('td', {}, k === C.metodo ? el('b', {}, `${MAIUSC(t)} (in uso)`) : MAIUSC(t)), el('td', { class: 'n' }, num(Q[k].tratti, 2))))),
+  if (Q.piano?.tratti != null) d.append(nota(`Prove su ${QUANTE(C.prova.giornate, 'giornata', 'giornate')}, errore in °C: tratti di strada tenuti nascosti${Q.piano.giornate != null ? ' e giornate intere tenute nascoste' : ''}.`), el('table', {}, ...(Q.piano.giornate != null ? [el('tr', {}, ...['', 'Tratti', 'Giornate'].map((x) => el('th', {}, x)))] : []), ...Object.entries(C.metodi).filter(([k]) => Q[k]?.tratti != null).map(([k, t]) => el('tr', {}, el('td', {}, k === C.metodo ? el('b', {}, `${MAIUSC(t)} (in uso)`) : MAIUSC(t)), el('td', { class: 'n' }, num(Q[k].tratti, 2)), Q.piano.giornate != null ? el('td', { class: 'n' }, num(Q[k].giornate, 2)) : ''))),
     nota(C.prova.giornate < C.scelta ? `Quota e forma del terreno entrano da sole nella stima quando, con almeno ${C.scelta} giornate, sbagliano meno del metodo semplice.` : 'Si usa il metodo più semplice, salvo che uno più complesso sbagli nettamente meno.'));
   if (fasce.length || cieli.length) d.append(nota(`Ancora senza misure utili: ${[...fasce, ...cieli].join(', ')}.`));
   return d;
@@ -186,15 +191,15 @@ function foglio(titolo, sotto, ...resto) {
 }
 const elenco = (...r) => { const dl = el('dl'); for (const [a, b] of r.filter(Boolean)) dl.append(el('dt', {}, a), el('dd', {}, b)); return dl; };
 function schedaPunto(p) {
-  foglio(`${num(p.temp)} °C`, `Misura dell’auto, ${ora(p.t)}`, elenco(!D.calore?.sospesa && p.scarto != null && ['Rispetto alla media della zona', `${segno(p.scarto)} °C`], ['Quota del terreno', `${num(p.quota, 0)} m`], ['Velocità', `${num(p.v, 0)} km/h`], p.cielo && ['Condizione', `${p.fascia}, ${p.cielo}`]),
-    p.motivo && !D.calore?.sospesa ? el('p', { class: 'nota' }, `Non usata per la mappa di calore. ${MOTIVI[p.motivo] ?? ''}`) : '', el('p', {}, el('button', { type: 'button', onclick: () => { unViaggio(D.viaggi[p.k]); vista('viaggi'); } }, 'Apri il viaggio')));
+  foglio(`${num(p.temp)} °C`, `Misura dell’auto, ${ora(p.t)}`, elenco(p.scarto != null && ['Rispetto alla media della zona', `${segno(p.scarto)} °C`], ['Quota del terreno', `${num(p.quota, 0)} m`], ['Velocità', `${num(p.v, 0)} km/h`], p.cielo && ['Condizione', `${p.fascia}, ${p.cielo}`]),
+    p.motivo ? el('p', { class: 'nota' }, `Non usata per la mappa di calore. ${MOTIVI[p.motivo] ?? ''}`) : '', el('p', {}, el('button', { type: 'button', onclick: () => { unViaggio(D.viaggi[p.k]); vista('viaggi'); } }, 'Apri il viaggio')));
 }
 function schedaCella(lng, lat) {
   const C = D.calore, m = C?.mappe[scelto.cond]; if (!m) return false;
   const x = Math.floor((lng - 7.8) * KX / C.lato), y = Math.floor((lat - 45.13) * KY / C.lato), j = m.i.findIndex((c) => C.celle[0][c] === x && C.celle[1][c] === y);
   if (j < 0) return false;
   const v = m.v[j] / 10, sd = m.sd[j] / 10;
-  foglio(`${segno(v)} °C`, 'Stima, non misura: quanto è più caldo o più freddo qui rispetto alla media della zona.', elenco(['Condizione', etichetta(m)], ['Incertezza (1 sigma)', `±${num(sd)} °C`], ['Giornate con misure qui', String(m.g[j])], ['Quota del terreno', `${C.celle[2][m.i[j]]} m`]),
+  foglio(`${segno(v)} °C`, 'Stima, non misura: quanto è più caldo o più freddo qui rispetto alla media della zona.', elenco(['Condizione', etichetta(m)], ['Incertezza (1 sigma)', `±${num(sd)} °C`], ['Giornate in cui sei passato qui', String(m.g[j])], ['Quota del terreno', `${C.celle[2][m.i[j]]} m`]),
     Math.abs(v) < sd ? el('p', { class: 'nota' }, 'La differenza è più piccola dell’incertezza: qui non si può ancora dire se è più caldo o più freddo.') : '');
   return true;
 }
@@ -241,7 +246,7 @@ async function creaMappa() {
     const d = (f) => { const q = mappa.project(f.geometry.coordinates); return Math.hypot(q.x - e.point.x, q.y - e.point.y); }, L = LIV[scelto.liv];
     if (L.tipo === 'strade') { const f = sotto(['strade', 'incerte'])[0]; return f ? foglio(QUANTE(f.properties.n, 'passaggio', 'passaggi'), f.properties.ok ? '' : 'Percorso incerto: qui la linea è disegnata dritta.', elenco(['Velocità media', f.properties.vel == null ? 'non disponibile' : `${f.properties.vel} km/h`])) : $('#scheda').hidden = true; }
     if (!L.tipo) { const f = sotto(['valori'])[0]; return f ? scheda(f.id) : $('#scheda').hidden = true; }
-    const f = sotto(['punti']).sort((a, b) => d(a) - d(b))[0];
+    const f = sotto(['punti']).sort((a, b) => b.properties.r - a.properties.r || d(a) - d(b))[0];      // prima le misure usate nella mappa
     if (f) schedaPunto(P[f.id]); else if (!(L.tipo === 'calore' && schedaCella(e.lngLat.lng, e.lngLat.lat))) $('#scheda').hidden = true;
   });
   $('#b3d').onclick = () => {
@@ -338,6 +343,7 @@ function puntiGiorni(ses, e) {
 function paginaQualita() {
   const s = D.stato, P = el('div', { class: 'pagina' }, el('h2', {}, 'Qualità e stato')); $('#v-qualita').replaceChildren(P);
   P.append(el('p', { class: 'nota' }, `Aggiornato il ${ora(D.generato / 1000)}. Versione ${D.versione}, rete stradale ${D.rete}.`));
+  if (s.catena) P.append(el('h3', {}, 'Lavoro automatico del Mac'), el('div', { class: 'tab' }, el('table', {}, el('tr', {}, ...['Passaggio', 'Ultima volta', ''].map((x) => el('th', {}, x))), ...s.catena.map(([n, t, p]) => el('tr', {}, el('td', { style: 'white-space:normal' }, n), el('td', {}, t ? ora(t / 1000) : 'mai'), el('td', {}, p ? 'da controllare' : 'in ordine'))))));
   if (s.avvisi.length) P.append(el('ul', { class: 'avvisi' }, ...s.avvisi.map((x) => el('li', {}, x))));
   const dl = el('dl'), r = (a, b) => dl.append(el('dt', {}, a), el('dd', {}, b)), h = (x) => x == null ? 'mai' : `${num(x)} ore`;
   r('Eventi Tesla', s.eventi_tesla.toLocaleString('it-IT')); r("Dall'ultimo evento Tesla", h(s.ore_da_ultimo_evento)); r("Dall'ultima osservazione METAR", h(s.ore_da_ultimo_metar)); r('Stazioni ARPA importate', s.stazioni_arpa.length ? s.stazioni_arpa.join(', ') : 'nessuna');
@@ -383,15 +389,16 @@ function parti(d) {
   preparaMappa();
   $('#app').hidden = false; $('#demo').hidden = !D.sintetico && D.sessioni.length > 0;
   if (!D.sintetico) $('#demo').textContent = 'Nessun viaggio ancora: i dati veri compariranno qui da soli.';
+  const ferma = (Date.now() - D.generato) / 3.6e6;                  // anche senza novità il Mac pubblica una volta al giorno
+  if (!D.sintetico && ferma > 30) { $('#demo').hidden = false; $('#demo').textContent = `Dati fermi da ${Math.round(ferma)} ore. Controlla che il Mac sia acceso, in rete e con il tuo accesso fatto.`; }
   document.querySelectorAll('nav button').forEach((b) => b.onclick = () => vista(b.dataset.v));
   for (const [k, L] of Object.entries(LIV)) if (!L.din || D.dinamica.length) $('#livello').append(new Option(L.nome, k));
   const an = (D.analisi ?? []).filter((a) => a.mappa && Object.keys(a.mappa.valori ?? {}).length), gruppo = el('optgroup', { label: 'Dalle analisi' });
   for (const { id, stato, mappa: m } of an) { const k = `analisi:${id}`; LIV[k] = { nome: m.nome, u: m.unita, an: m, scala: m.divergente ? DIV : BLU, div: m.divergente, stato, nota: m.nota }; gruppo.append(new Option(m.nome, k)); }
   if (an.length) $('#livello').append(gruppo);
-  if (!D.calore || D.calore.sospesa) { $('#livello').querySelector('[value=calore]')?.remove(); scelto.liv = 'temp'; if (D.viaggi.length) scelto.viaggio = String(D.viaggi.length - 1); }      // mappe di calore ancora in controllo
   $('#livello').value = scelto.liv;
   $('#livello').onchange = (e) => { scelto.liv = e.target.value; if (scelto.liv === 'temp' && scelto.viaggio === '' && D.viaggi.length) scelto.viaggio = String(D.viaggi.length - 1); disegna(); };
-  $('#sessione').onchange = (e) => { if (LIV[scelto.liv].tipo === 'calore') scelto.cond = +e.target.value; else scelto.viaggio = e.target.value; disegna(); };
+  $('#sessione').onchange = (e) => { if (LIV[scelto.liv].tipo === 'calore') { scelto.cond = +e.target.value; inquadra(D.calore.mappe[scelto.cond]); } else scelto.viaggio = e.target.value; disegna(); };
   paginaViaggi(); paginaConfronto(); paginaAnalisi($('#analisi'), D.analisi, apriLivello); paginaQualita(); paginaRegistra(); creaMappa();
 }
 avvio();
