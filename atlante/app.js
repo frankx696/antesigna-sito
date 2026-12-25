@@ -281,10 +281,10 @@ function paginaQualita() {
 
 /* ---------- registrazione dal telefono ---------- */
 function paginaRegistra() {
-  const P = el('div', { class: 'pagina' }, el('h2', {}, 'Registra dal telefono')), S = registra.stato; $('#v-registra').replaceChildren(P);
+  const P = el('div', { class: 'pagina' }, el('h2', {}, 'Registra dal telefono (facoltativo)')), S = registra.stato; $('#v-registra').replaceChildren(P);
   const b = el('button', { type: 'button', class: 'primario', onclick: async () => { b.disabled = true; try { await (S.attiva ? registra.ferma() : registra.avvia()); } finally { b.disabled = false; } } });
   const dl = el('dl'), avviso = el('ul', { class: 'avvisi', role: 'status' });
-  P.append(el('p', { class: 'nota' }, 'Telefono fisso nel supporto, questa pagina aperta e schermo acceso. Avvia e ferma da fermo. Se blocchi lo schermo o cambi app la registrazione si interrompe, riprende al ritorno e il buco resta segnato.'), b, avviso, dl);
+  P.append(el('p', { class: 'nota' }, 'I viaggi si registrano da soli con la Tesla: qui non devi premere nulla. Questa registrazione serve solo a confrontare le misure dell’auto con quelle del telefono, e vale per un viaggio alla volta. Se la vuoi fare: telefono fisso nel supporto, questa pagina aperta e schermo acceso. Avvia e ferma da fermo. Se blocchi lo schermo o cambi app la registrazione si interrompe, riprende al ritorno e il buco resta segnato.'), b, avviso, dl);
   const mostra = () => {
     b.textContent = S.attiva ? 'Ferma' : 'Avvia registrazione'; b.setAttribute('aria-pressed', S.attiva);
     const min = S.attiva ? Math.floor((Date.now() - S.inizio) / 1000) : 0, v = [];
