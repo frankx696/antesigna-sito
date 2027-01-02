@@ -1,7 +1,7 @@
 // Atlante microclimatico. L'unico dato che lascia il dispositivo è la registrazione avviata a mano, verso il Mac di casa.
 import * as maplibregl from './vendor/maplibre-gl.mjs';
 import * as registra from './registra.js?v=9429492ffd';
-import { el, ns, num, segno, paginaAnalisi } from './analisi.js?v=9e75d0036b';
+import { el, ns, num, segno, fascia, paginaAnalisi } from './analisi.js?v=100438eb8b';
 maplibregl.setWorkerUrl(new URL('./vendor/maplibre-gl-worker.mjs', import.meta.url).href);
 
 const $ = (s) => document.querySelector(s);
@@ -60,13 +60,16 @@ const POCHE = 5;      // giornate sotto cui un risultato è solo indicativo; ipo
 const BLU = ['#0f4a96', '#1b64be', '#338ced', '#6aabf1', '#9dc8f7', '#cce3fd'];
 const ARANCIO = ['#7a2f08', '#b04a12', '#e76624', '#f08d57', '#f6b48f', '#fbdccb'];
 const DIV = ['#1f6fe0', '#5f9fee', '#aecbf2', '#dcdee1', '#f4bfb2', '#ee8571', '#dd3b34'];      // centro chiaro: sul fondo scuro si vede anche dove la differenza è zero
+const SCARTO = ['#1f5fe0', '#3fa3ec', '#9cdcd2', '#efe9b4', '#f8bd5c', '#ef7a3c', '#d6262b'];      // mappe di calore: blu più freddo, crema nella media, rosso più caldo
+const PASSI = ['#35509f', '#7a4fc4', '#d24f8c', '#f4943c', '#fbe67c'];
+const CALDO = ['#3b6fe0', '#45b3e0', '#8fdcae', '#f5e27a', '#f59b3c', '#dc3a2f'];      // temperatura: dal blu freddo al rosso caldo
 const GRIGIO = '#8b929c', MAIUSC = (s) => s[0].toUpperCase() + s.slice(1), QUANTE = (n, a, b) => `${n} ${n === 1 ? a : b}`;
 // tipo: calore = superficie stimata, punti = singole misure, strade = colore sulla strada fatta, tratti = risultati per tratto della rete mappata
 const LIV = {
-  calore: { tipo: 'calore', nome: 'Zone più calde e più fredde', u: '°C', scala: DIV, div: true },
-  temp: { tipo: 'punti', nome: 'Temperatura misurata', u: '°C', scala: BLU },
-  vel: { tipo: 'strade', nome: 'Velocità media', u: 'km/h', scala: ARANCIO, col: 5 },
-  freq: { tipo: 'strade', nome: 'Strade più percorse', u: 'passaggi', scala: BLU.slice(1), col: 4 },
+  calore: { tipo: 'calore', nome: 'Zone più calde e più fredde', u: '°C', scala: SCARTO, div: true, capi: ['più freddo', 'più caldo'] },
+  temp: { tipo: 'punti', nome: 'Temperatura misurata', u: '°C', scala: CALDO, capi: ['più freddo', 'più caldo'] },
+  vel: { tipo: 'strade', nome: 'Velocità media', u: 'km/h', scala: ARANCIO, col: 5, capi: ['lento', 'veloce'] },
+  freq: { tipo: 'strade', nome: 'Strade più percorse', u: 'passaggi', scala: PASSI, col: 4, capi: ['poco', 'molto'] },
   acc: { nome: 'Accelerazione', u: 'm/s²', din: 3, scala: ARANCIO }, dec: { nome: 'Decelerazione', u: 'm/s²', din: 4, scala: ARANCIO },
   sin: { nome: 'Curva a sinistra', u: 'm/s²', din: 5, scala: ARANCIO }, des: { nome: 'Curva a destra', u: 'm/s²', din: 6, scala: ARANCIO },
 };
@@ -80,34 +83,57 @@ function preparaMappa() {
   const auto = D.calore?.auto?.scostamento ?? 0;
   D.viaggi.forEach((v, k) => { const p = v.profilo; (p.lat ?? []).forEach((lat, i) => lat != null && P.push({ k, i, c: [p.lon[i], lat], t: p.t[i], temp: p.temp[i], v: p.v[i], quota: p.quota?.[i], grezzo: p.scarto?.[i] ?? null, scarto: p.scarto?.[i] == null ? null : p.scarto[i] - auto, motivo: p.motivo?.[i] ?? 'attesa', fascia: p.fascia?.[i], cielo: p.cielo?.[i] })); });
   const M = D.calore?.mappe ?? [];
-  scelto.cond = Math.max(0, M.reduce((b, m, i) => m.cielo != null && (b < 0 || m.giornate > M[b].giornate) ? i : b, -1));
-  const a = [...M.flatMap((m) => m.v.map((x) => Math.abs(x) / 10)), ...P.filter((p) => !p.motivo).map((p) => Math.abs(p.scarto))].sort((x, y) => x - y);
-  scalaCalore = Math.max(1, Math.ceil((a[Math.ceil(a.length * 0.98) - 1] ?? 1) * 2) / 2);      // la stessa per tutte le condizioni, così si confrontano a occhio
+  scelto.cond = Math.max(0, M.reduce((b, m, i) => b < 0 || m.giornate > M[b].giornate ? i : b, -1));
+  const a = M.flatMap((m) => m.v.map((x) => Math.abs(x) / 10)).sort((x, y) => x - y);      // la scala è quella della fascia: con quella dei punti, più ampia, sembrava tutto grigio
+  scalaCalore = Math.max(0.5, Math.ceil((a[Math.ceil(a.length * 0.98) - 1] ?? 0.5) * 2) / 2);      // la stessa per tutte le condizioni, così si confrontano a occhio
 }
 const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
 function colore(scala, q) { const x = Math.min(1, Math.max(0, q)) * (scala.length - 1), i = Math.min(scala.length - 2, Math.floor(x)), a = rgb(scala[i]), b = rgb(scala[i + 1]); return a.map((v, k) => Math.round(v + (b[k] - v) * (x - i))); }
 
-/* La superficie stimata: un'immagine ogni 256 x 256 celle. Più è incerta, più è trasparente. */
 const KY = 111132, KX = 111320 * Math.cos(45.13 * Math.PI / 180), LL = (x, y) => [x / KX + 7.8, y / KY + 45.13];      // come in base.py
-let fogli = [];
-function superficie(m) {
-  for (const id of fogli) { mappa.removeLayer(id); mappa.removeSource(id); } fogli = [];
-  if (!m) return;
-  const N = 256, C = D.calore, L = C.lato, prima = mappa.getLayer('traccia') ? 'traccia' : undefined;
-  for (const [k, q] of raggruppa(m.i.map((c, j) => [C.celle[0][c], C.celle[1][c], m.v[j] / 10, m.sd[j] / 10]), ([x, y]) => `${Math.floor(x / N)}_${Math.floor(y / N)}`)) {
-    const [bx, by] = k.split('_').map(Number), t = document.createElement('canvas'); t.width = t.height = N + 2;       // un bordo vuoto: i margini sfumano
-    const g = t.getContext('2d'), im = g.createImageData(N + 2, N + 2);
-    for (const [x, y, v, sd] of q) { const o = 4 * ((N - (y - by * N)) * (N + 2) + x - bx * N + 1), r = colore(DIV, 0.5 + v / scalaCalore / 2); im.data.set([...r, Math.round(255 * Math.min(0.88, Math.max(0.45, 1.3 - 0.75 * sd)))], o); }
-    g.putImageData(im, 0, 0);
-    const x0 = (bx * N - 1) * L, y0 = (by * N - 1) * L, x1 = x0 + (N + 2) * L, y1 = y0 + (N + 2) * L, id = `calore${k}`;
-    mappa.addSource(id, { type: 'image', url: t.toDataURL(), coordinates: [LL(x0, y1), LL(x1, y1), LL(x1, y0), LL(x0, y0)] });
-    mappa.addLayer({ id, type: 'raster', source: id, paint: { 'raster-resampling': 'linear', 'raster-fade-duration': 0 } }, prima); fogli.push(id);
+/* La fascia si ridisegna a ogni spostamento, mai più stretta di `LARGA` per l'occhio: se fosse larga solo quanto nel vero, con viaggi lunghi diventerebbe un filo. Più è incerta, più è trasparente. */
+const VICINO = 14, LARGA = 10;      // ingrandimento da cui si vedono le singole misure; pixel dal centro al bordo
+const mx = (lon) => lon / 360 + 0.5, my = (lat) => 0.5 - Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360)) / 2 / Math.PI, latDa = (y) => Math.atan(Math.sinh(Math.PI * (1 - 2 * y))) * 180 / Math.PI;
+let alone = null;      // { q: [[x, y, valore, opacità]] in Mercatore 0-1, e: estremi, scala }
+function disegnaAlone() {
+  const s = mappa?.getSource('alone'); if (!s) return;
+  const visibile = !!alone?.q.length; mappa.setLayoutProperty('alone', 'visibility', visibile ? 'visible' : 'none');
+  if (!visibile) return;
+  const B = mappa.getBounds(), px = 1 / (512 * 2 ** mappa.getZoom());      // un pixel in unità di Mercatore
+  let x0 = mx(B.getWest()), x1 = mx(B.getEast()), y0 = my(B.getNorth()), y1 = my(B.getSouth()); const gx = (x1 - x0) * 0.35, gy = (y1 - y0) * 0.35;
+  x0 -= gx; x1 += gx; y0 -= gy; y1 += gy;
+  const metro = 1 / (40075017 * Math.cos(mappa.getCenter().lat * Math.PI / 180)), cella = (D.calore?.lato ?? 50) * metro, passo = Math.max(2 * px, cella / 6, (x1 - x0) / 1100, (y1 - y0) / 1100), L = Math.ceil((x1 - x0) / passo), H = Math.ceil((y1 - y0) / passo); x1 = x0 + L * passo; y1 = y0 + H * passo;
+  const f = fascia(alone.q.map(([x, y, v, a]) => [(x - x0) / passo, (y - y0) / passo, v, a]), L, H, Math.max(2, LARGA * px / passo, 1.2 * cella / passo)), [a, b] = alone.e;
+  const t = document.createElement('canvas'); t.width = L; t.height = H; const g = t.getContext('2d'), im = g.createImageData(L, H);
+  for (let k = 0; k < L * H; k++) if (f.opacita[k] > 0) { const r = colore(alone.scala, (f.valore[k] - a) / (b - a)); im.data.set([...r, Math.round(255 * f.opacita[k])], 4 * k); }
+  g.putImageData(im, 0, 0);
+  const W = (x0 - 0.5) * 360, E = (x1 - 0.5) * 360, N = latDa(y0), S = latDa(y1);
+  s.updateImage({ url: t.toDataURL(), coordinates: [[W, N], [E, N], [E, S], [W, S]] });
+}
+/* Le letture di un viaggio distribuite lungo la strada fatta: fra due letture la temperatura cambia in proporzione alla strada. */
+function lungoStrada(viaggio) {
+  const q = [], V = D.calore?.vie ?? [];
+  for (const [k, pp] of raggruppa(P.filter((p) => p.temp != null && (viaggio === '' || p.k === +viaggio)), (p) => p.k)) {
+    const di = new Map(pp.map((p) => [p.i, p])), via = new Map((V[k] ?? []).map((r) => [r[0], r]));
+    for (const p of pp) {
+      const d = di.get(p.i + 1), r = via.get(p.i); q.push([mx(p.c[0]), my(p.c[1]), p.temp, 0.95]);
+      if (!d || !r && (V[k]?.length || Math.hypot((d.c[0] - p.c[0]) * KX, (d.c[1] - p.c[1]) * KY) > 3000)) continue;
+      const punti = r ? Array.from({ length: (r.length - 1) / 2 }, (_, j) => [r[2 * j + 1], r[2 * j + 2]]) : Array.from({ length: 12 }, (_, j) => [p.c[0] + (d.c[0] - p.c[0]) * j / 11, p.c[1] + (d.c[1] - p.c[1]) * j / 11]);
+      punti.forEach(([lo, la], j) => q.push([mx(lo), my(la), p.temp + (d.temp - p.temp) * j / (punti.length - 1), 0.95]));
+    }
   }
+  return q;
+}
+const margini = () => innerWidth < 700 ? { top: 130, bottom: $('#legenda').offsetHeight + 60, left: 24, right: 24 } : { top: 80, bottom: 60, left: 260, right: 60 };      // la legenda non deve coprire la fascia
+const riquadro = (c) => c.length && mappa?.fitBounds(c.reduce(([a, b], [x, y]) => [[Math.min(a[0], x), Math.min(a[1], y)], [Math.max(b[0], x), Math.max(b[1], y)]], [[180, 90], [-180, -90]]), { padding: margini(), maxZoom: 14 });
+function inquadraScelta() {
+  const L = LIV[scelto.liv];
+  if (L.tipo === 'calore') inquadra(D.calore?.mappe?.[scelto.cond]); else if (L.tipo === 'punti') riquadro(P.filter((p) => scelto.viaggio === '' || p.k === +scelto.viaggio).map((p) => p.c)); else if (L.tipo === 'strade') riquadro(P.map((p) => p.c));
 }
 function inquadra(m) {
   if (!m?.i.length) return;
   const C = D.calore, x = m.i.map((c) => C.celle[0][c] * C.lato), y = m.i.map((c) => C.celle[1][c] * C.lato), e = (a) => a.reduce(([p, q], v) => [Math.min(p, v), Math.max(q, v)], [Infinity, -Infinity]), [x0, x1] = e(x), [y0, y1] = e(y);
-  mappa?.fitBounds([LL(x0, y0), LL(x1, y1)], { padding: { top: 130, bottom: 200, left: 24, right: 24 }, maxZoom: 14 });
+  mappa?.fitBounds([LL(x0, y0), LL(x1, y1)], { padding: margini(), maxZoom: 14 });
 }
 const fc = (features) => ({ type: 'FeatureCollection', features });
 const colora = (a, b, scala) => ['interpolate', ['linear'], ['to-number', ['get', 'v']], ...scala.flatMap((c, i) => [a + (b - a) * i / (scala.length - 1), c])];
@@ -120,7 +146,8 @@ function calcolaTratti(L) {
 function legenda(L, a, b, d, ...note) {
   const f = L.div ? segno : num, c = (a + b) / 2;
   $('#legenda').replaceChildren(el('b', {}, `${L.nome} (${L.u})`), ...(a == null ? [] : [el('div', { class: 'barra', style: `background:linear-gradient(90deg,${L.scala.join(',')})` }),
-    el('div', { class: 'tacche' }, el('span', {}, f(a, d)), el('span', {}, L.tipo === 'calore' ? 'media della zona' : Number.isInteger(c) || d ? f(c, d) : ''), el('span', {}, f(b, d)))]), ...note.filter(Boolean));
+    el('div', { class: 'tacche' }, el('span', {}, f(a, d)), el('span', {}, L.tipo === 'calore' ? 'nella media' : Number.isInteger(c) || d ? f(c, d) : ''), el('span', {}, f(b, d))),
+    L.capi ? el('div', { class: 'tacche capi' }, ...L.capi.map((x) => el('span', {}, x))) : '']), ...note.filter(Boolean));
 }
 const nota = (t) => el('p', {}, t), segnino = (cl, t) => el('p', { class: 'segno' }, el('i', { class: cl }), t);
 function estremi(v, minimo) { v.sort((x, y) => x - y); let a = v[Math.floor(v.length * 0.02)], b = v[Math.ceil(v.length * 0.98) - 1]; if (b - a < minimo) { const m = (a + b) / 2; a = m - minimo / 2; b = m + minimo / 2; } return [a, b]; }
@@ -129,17 +156,18 @@ function disegna() {
   const L = LIV[scelto.liv], C = D.calore, M = C?.mappe ?? [], m = L.tipo === 'calore' ? M[scelto.cond] : null;
   comando(L); $('#scheda').hidden = true;
   if (!mappa?.getSource('punti')) return;
-  superficie(m);
+  alone = m ? { q: m.i.map((c, j) => { const [lo, la] = LL((C.celle[0][c] + 0.5) * C.lato, (C.celle[1][c] + 0.5) * C.lato); return [mx(lo), my(la), m.v[j] / 10, Math.min(0.95, Math.max(0.6, 1.3 - 0.6 * m.sd[j] / 10))]; }), e: [-scalaCalore, scalaCalore], scala: SCARTO } : null;
   let punti = [], linee = [], tratti = [], e = null;
   if (L.tipo === 'calore') {
     punti = P.map((p, n) => ({ p, n, v: m && !p.motivo && diCondizione(p, m) ? p.scarto : null, dentro: m && diCondizione(p, m) }));
     e = [-scalaCalore, scalaCalore];
     if (!m) legenda(L, null, null, 1, nota(C?.metodo === 'zona' ? 'Per ora le misure non bastano a distinguere un luogo dall’altro: stimare darebbe più errore che dire «tutto uguale».' : P.length ? 'Nessuna misura utilizzabile ancora: servono i dati ARPA dell’ora del viaggio, che arrivano dopo qualche ora.' : 'Nessun viaggio ancora.'));
-    else legenda(L, ...e, 1, nota(`${QUANTE(m.viaggi, 'viaggio', 'viaggi')} in ${QUANTE(m.giornate, 'giornata', 'giornate')}.${m.giornate < POCHE ? ' Ancora poche: solo indicativo.' : ''}`),
+    else legenda(L, ...e, 1, nota('Rispetto alla media della zona nello stesso momento.'), nota(`${QUANTE(m.viaggi, 'viaggio', 'viaggi')} in ${QUANTE(m.giornate, 'giornata', 'giornate')}.${m.giornate < POCHE ? ' Ancora poche: solo indicativo.' : ''}`),
       comeFatta(m));
   } else if (L.tipo === 'punti') {
     punti = P.map((p, n) => ({ p, n, v: scelto.viaggio === '' || p.k === +scelto.viaggio ? p.temp : null }));
     const v = punti.map((x) => x.v).filter((x) => x != null); e = v.length ? estremi(v, 2) : null;
+    alone = e && { q: lungoStrada(scelto.viaggio), e, scala: L.scala };
     e ? legenda(L, ...e, 1, nota(scelto.viaggio === '' ? 'Tutti i viaggi, ognuno con il tempo di quel giorno: per confrontare i luoghi usa «Zone più calde e più fredde».' : 'Valore letto dall’auto, nel punto in cui era.')) : legenda(L, null, null, 1, nota('Nessuna misura.'));
   } else if (L.tipo === 'strade') {
     linee = (C?.strade ?? []).filter((r) => r[L.col] != null); const v = linee.map((r) => r[L.col]);
@@ -159,17 +187,18 @@ function disegna() {
   mappa.getSource('strade').setData(fc(linee.map((r, i) => ({ type: 'Feature', id: i, geometry: { type: 'LineString', coordinates: [[r[0], r[1]], [r[2], r[3]]] }, properties: { v: r[L.col], n: r[4], vel: r[5], ok: r[6] } }))));
   mappa.getSource('tratti').setData(fc(tratti));
   const col = e ? ['case', ['==', ['get', 'v'], null], 'rgba(0,0,0,0)', colora(...e, L.scala)] : 'rgba(0,0,0,0)';
-  mappa.setPaintProperty('punti', 'circle-color', col); for (const k of ['strade', 'incerte', 'valori']) mappa.setPaintProperty(k, 'line-color', col);
-  mappa.setPaintProperty('traccia', 'line-opacity', L.tipo === 'strade' ? 0 : 0.55);
+  for (const k of ['strade', 'incerte', 'valori']) mappa.setPaintProperty(k, 'line-color', col);
+  mappa.setPaintProperty('traccia', 'line-opacity', L.tipo === 'strade' ? 0 : ['interpolate', ['linear'], ['zoom'], 11, 0.18, 14, 0.45]);
+  disegnaAlone();
 }
 function comeFatta(m) {
   const C = D.calore, Q = C.prova?.metodi ?? {}, fasce = ['giorno', 'alba o tramonto', 'notte'].filter((f) => !C.mappe.some((x) => x.fascia === f)), cieli = ['sereno calmo', 'sereno ventilato', 'coperto calmo', 'coperto ventilato', 'nebbia'].filter((c) => !C.mappe.some((x) => x.cielo === c));
-  const d = el('details', { class: 'altro' }, el('summary', {}, 'Come si legge'), segnino('pieno', 'misura dell’auto'), segnino('sfuma', 'stima: più è sbiadita, più è incerta'), segnino('vuoto', 'misura non usata qui: toccala per sapere perché'),
+  const d = el('details', { class: 'altro' }, el('summary', {}, 'Come si legge'), segnino('pieno', 'misura dell’auto: compare ingrandendo molto, toccala per il valore'), segnino('sfuma', 'stima: più è sbiadita, più è incerta'), segnino('vuoto', 'misura non usata qui: toccala per sapere perché'),
     nota(`Ogni valore è la temperatura dell’auto meno la media di ${C.stazioni} stazioni ARPA dei dintorni nello stesso istante, riferita a ${C.quota_zona} m di quota. Così viaggi di giorni diversi si possono confrontare.`),
     nota('I confronti solidi sono fra luoghi dello stesso viaggio. Fra viaggi diversi resta circa 1 °C di incertezza.'),
     nota('Con poche giornate la stima è prudente: le differenze fra strade percorse in viaggi diversi appaiono più piccole del vero e crescono con le giornate. I punti mostrano invece la differenza misurata per intero.'),
     nota(`Lo scarto è quello totale: comprende l’effetto della quota e dell’inversione termica, che non viene mai tolto. È tolto invece lo scarto medio auto-stazioni, ${segno(C.auto.scostamento)} °C: può dipendere dal termometro, ma anche dalle strade e dalle ore. ${C.scarto_medio?.ic95 ? `Media delle ${C.scarto_medio.giornate} giornate ${segno(C.scarto_medio.media)} °C, intervallo al 95% da ${segno(C.scarto_medio.ic95[0])} a ${segno(Math.round(C.scarto_medio.ic95[1] * 10) / 10 || 0)}; con poche giornate il valore tolto resta più vicino a zero.` : ''}`),
-    nota(`Il colore segue la strada fra due misure e si allarga al massimo di ${C.banda} m per lato, meno dove il terreno sale o scende.`));
+    nota(`Il colore segue la strada fra due misure e vale al massimo per ${C.banda} m per lato, meno dove il terreno sale o scende. Da lontano la fascia è disegnata più larga del vero, per renderla leggibile.`));
   if (Q.piano?.tratti != null) d.append(nota(`Prove su ${QUANTE(C.prova.giornate, 'giornata', 'giornate')}, errore in °C: tratti di strada tenuti nascosti${Q.piano.giornate != null ? ' e giornate intere tenute nascoste' : ''}.`), el('table', {}, ...(Q.piano.giornate != null ? [el('tr', {}, ...['', 'Tratti', 'Giornate'].map((x) => el('th', {}, x)))] : []), ...Object.entries(C.metodi).filter(([k]) => Q[k]?.tratti != null).map(([k, t]) => el('tr', {}, el('td', {}, k === C.metodo ? el('b', {}, `${MAIUSC(t)} (in uso)`) : MAIUSC(t)), el('td', { class: 'n' }, num(Q[k].tratti, 2)), Q.piano.giornate != null ? el('td', { class: 'n' }, num(Q[k].giornate, 2)) : ''))),
     nota(C.prova.giornate < C.scelta ? `Quota e forma del terreno entrano da sole nella stima quando, con almeno ${C.scelta} giornate, sbagliano meno del metodo semplice.` : 'Si usa il metodo più semplice, salvo che uno più complesso sbagli nettamente meno.'));
   if (Q.piano?.disegno != null) d.append(nota(`Viaggi interi tenuti nascosti: la mappa sbaglia il livello di ${num(Q[C.metodo].livello, 2)} °C e il disegno di ${num(Q[C.metodo].disegno, 2)}; una mappa tutta piatta sbaglierebbe il disegno di ${num(Q.zona.disegno, 2)}. ${Q[C.metodo].disegno < 0.95 * Q.zona.disegno ? 'Riconosce quindi in parte i punti più caldi e più freddi anche in un viaggio nuovo.' : 'Per ora quindi descrive i viaggi fatti, ma non prevede ancora i punti più caldi e più freddi di un viaggio nuovo.'}`));
@@ -198,7 +227,8 @@ function schedaPunto(p) {
 }
 function schedaCella(lng, lat) {
   const C = D.calore, m = C?.mappe[scelto.cond]; if (!m) return false;
-  const x = Math.floor((lng - 7.8) * KX / C.lato), y = Math.floor((lat - 45.13) * KY / C.lato), j = m.i.findIndex((c) => C.celle[0][c] === x && C.celle[1][c] === y);
+  const x = Math.floor((lng - 7.8) * KX / C.lato), y = Math.floor((lat - 45.13) * KY / C.lato), r = Math.max(0.5, LARGA * 78271 * Math.cos(lat * Math.PI / 180) / 2 ** mappa.getZoom() / C.lato);      // la cella più vicina, entro la larghezza disegnata
+  let j = -1, meglio = r * r; m.i.forEach((c, n) => { const d = (C.celle[0][c] - x) ** 2 + (C.celle[1][c] - y) ** 2; if (d <= meglio && (d < meglio || j < 0)) { meglio = d; j = n; } });
   if (j < 0) return false;
   const v = m.v[j] / 10, sd = m.sd[j] / 10;
   foglio(`${segno(v)} °C`, 'Stima, non misura: quanto è più caldo o più freddo qui rispetto alla media della zona.', elenco(['Condizione', etichetta(m)], ['Incertezza (1 sigma)', `±${num(sd)} °C`], ['Giornate in cui sei passato qui', String(m.g[j])], ['Quota del terreno', `${C.celle[2][m.i[j]]} m`]),
@@ -234,14 +264,17 @@ async function creaMappa() {
   const primaEtichetta = mappa.getStyle().layers.find((l) => l.type === 'symbol')?.id, scritte = mappa.getStyle().layers.find((l) => l.type === 'symbol' && /^(highway_name|place)/.test(l.id))?.id ?? primaEtichetta, vuoto = { type: 'geojson', data: fc([]) }, tondo = { 'line-cap': 'round', 'line-join': 'round' };
   mappa.addLayer({ id: 'ombre', type: 'hillshade', source: 'dem2', paint: { 'hillshade-exaggeration': 0.6, 'hillshade-shadow-color': '#000', 'hillshade-highlight-color': '#7d8896', 'hillshade-accent-color': '#000' } }, primaEtichetta);
   mappa.addSource('percorsi', { type: 'geojson', data: fc([{ type: 'Feature', properties: {}, geometry: { type: 'MultiLineString', coordinates: (D.calore?.strade ?? []).map((r) => [[r[0], r[1]], [r[2], r[3]]]) } }]) });
-  for (const k of ['strade', 'tratti', 'punti']) mappa.addSource(k, vuoto);
+  for (const k of ['strade', 'tratti', 'punti']) mappa.addSource(k, k === 'strade' ? { ...vuoto, tolerance: 0 } : vuoto);      // tolleranza zero: altrimenti da lontano i pezzi corti spariscono e la strada diventa un tratteggio
+  mappa.addSource('alone', { type: 'image', url: 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', coordinates: [[7, 46], [8, 46], [8, 45], [7, 45]] });
+  mappa.addLayer({ id: 'alone', type: 'raster', source: 'alone', layout: { visibility: 'none' }, paint: { 'raster-fade-duration': 0 } }, scritte);
+  mappa.on('moveend', disegnaAlone);
   const z = (...v) => ['interpolate', ['linear'], ['zoom'], ...v], spesso = (w) => ['match', ['get', 'poco'], 1, w * 0.4, w];
   mappa.addLayer({ id: 'traccia', type: 'line', source: 'percorsi', layout: tondo, paint: { 'line-color': '#c3c9d2', 'line-width': z(9, 0.8, 14, 1.6) } }, scritte);
-  mappa.addLayer({ id: 'strade', type: 'line', source: 'strade', filter: ['==', ['get', 'ok'], 1], layout: tondo, paint: { 'line-width': z(9, 2.5, 12, 4, 15, 9), 'line-color': GRIGIO } }, scritte);
-  mappa.addLayer({ id: 'incerte', type: 'line', source: 'strade', filter: ['==', ['get', 'ok'], 0], paint: { 'line-width': z(9, 2, 12, 3, 15, 6), 'line-color': GRIGIO, 'line-dasharray': [2, 2] } }, scritte);
+  mappa.addLayer({ id: 'strade', type: 'line', source: 'strade', filter: ['==', ['get', 'ok'], 1], layout: tondo, paint: { 'line-width': z(9, 5, 12, 6, 15, 10), 'line-color': GRIGIO } }, scritte);
+  mappa.addLayer({ id: 'incerte', type: 'line', source: 'strade', filter: ['==', ['get', 'ok'], 0], paint: { 'line-width': z(9, 3.5, 12, 4, 15, 6), 'line-color': GRIGIO, 'line-dasharray': [2, 2] } }, scritte);
   mappa.addLayer({ id: 'valori', type: 'line', source: 'tratti', layout: tondo, paint: { 'line-width': z(10, spesso(3), 14, spesso(7), 17, spesso(16)), 'line-color': GRIGIO } });
   const pieno = ['==', ['get', 'r'], 2];
-  mappa.addLayer({ id: 'punti', type: 'circle', source: 'punti', layout: { 'circle-sort-key': ['get', 'r'] }, paint: { 'circle-radius': z(9, ['case', pieno, 1.8, 1], 12, ['case', pieno, 3.4, 1.8], 15, ['case', pieno, 6.5, 3.6]), 'circle-color': GRIGIO,
+  mappa.addLayer({ id: 'punti', type: 'circle', source: 'punti', minzoom: VICINO, layout: { 'circle-sort-key': ['get', 'r'] }, paint: { 'circle-radius': z(9, ['case', pieno, 1.8, 1], 12, ['case', pieno, 3.4, 1.8], 15, ['case', pieno, 4, 3]), 'circle-color': ['case', pieno, '#fff', 'rgba(0,0,0,0)'],
     'circle-stroke-width': ['case', pieno, 1.2, 1], 'circle-stroke-color': ['case', pieno, '#0b0d10', '#aab1bb'], 'circle-stroke-opacity': ['match', ['get', 'r'], 2, 0.95, 1, 0.9, 0.45] } });
   mappa.on('click', (e) => {
     const r = 14, box = [[e.point.x - r, e.point.y - r], [e.point.x + r, e.point.y + r]], sotto = (l) => mappa.queryRenderedFeatures(box, { layers: l });
@@ -255,7 +288,7 @@ async function creaMappa() {
     const su = $('#b3d').getAttribute('aria-pressed') !== 'true'; $('#b3d').setAttribute('aria-pressed', su);
     mappa.setTerrain(su ? { source: 'dem', exaggeration: 1 } : null); mappa.easeTo({ pitch: su ? 62 : 0, bearing: su ? -25 : 0, duration: 800 });
   };
-  disegna();
+  disegna(); inquadraScelta();
 }
 
 /* ---------- viaggi ---------- */
@@ -299,7 +332,7 @@ function unViaggio(v) {
     const x = p[k] && grafico(p, k, c, u, d, cur); if (x) { g.push(x); P.append(el('h3', {}, t), x); } }
   P.append(el('div', { style: 'display:flex;gap:12px;align-items:center' }, b, slider), !p.lat?.length ? '' : el('p', {}, el('button', { type: 'button', onclick: () => {
     scelto.liv = 'temp'; $('#livello').value = 'temp'; scelto.viaggio = String(D.viaggi.indexOf(v)); disegna(); vista('mappa');
-    mappa?.fitBounds([[Math.min(...p.lon), Math.min(...p.lat)], [Math.max(...p.lon), Math.max(...p.lat)]], { padding: { top: 120, bottom: 190, left: 30, right: 30 } }); } }, 'Vedi sulla mappa')),
+    mappa?.fitBounds([[Math.min(...p.lon), Math.min(...p.lat)], [Math.max(...p.lon), Math.max(...p.lat)]], { padding: margini() }); } }, 'Vedi sulla mappa')),
     v.sessioni.length ? '' : el('p', { class: 'nota' }, 'Viaggio fuori dalle strade fra San Raffaele e Gassino: è sulla mappa, ma non entra nei confronti della pagina Analisi.'));
   const dl = el('dl'), r = (a, b_) => dl.append(el('dt', {}, a), el('dd', {}, b_));
   r('Eventi ricevuti', String(v.eventi)); r('Intervallo mediano', `${num(v.intervallo_mediano_s)} s`); r('Variazioni di temperatura', String(v.variazioni_temp)); r('Interruzioni', String(v.buchi));
@@ -402,8 +435,8 @@ function parti(d) {
   for (const { id, stato, mappa: m } of an) { const k = `analisi:${id}`; LIV[k] = { nome: m.nome, u: m.unita, an: m, scala: m.divergente ? DIV : BLU, div: m.divergente, stato, nota: m.nota }; gruppo.append(new Option(m.nome, k)); }
   if (an.length) $('#livello').append(gruppo);
   $('#livello').value = scelto.liv;
-  $('#livello').onchange = (e) => { scelto.liv = e.target.value; if (scelto.liv === 'temp' && scelto.viaggio === '' && D.viaggi.length) scelto.viaggio = String(D.viaggi.length - 1); disegna(); };
-  $('#sessione').onchange = (e) => { if (LIV[scelto.liv].tipo === 'calore') { scelto.cond = +e.target.value; inquadra(D.calore.mappe[scelto.cond]); } else scelto.viaggio = e.target.value; disegna(); };
+  $('#livello').onchange = (e) => { scelto.liv = e.target.value; if (scelto.liv === 'temp' && scelto.viaggio === '' && D.viaggi.length) scelto.viaggio = String(D.viaggi.length - 1); disegna(); inquadraScelta(); };
+  $('#sessione').onchange = (e) => { if (LIV[scelto.liv].tipo === 'calore') scelto.cond = +e.target.value; else scelto.viaggio = e.target.value; disegna(); inquadraScelta(); };
   paginaViaggi(); paginaConfronto(); paginaAnalisi($('#analisi'), D.analisi, apriLivello); paginaQualita(); paginaRegistra(); creaMappa();
 }
 avvio();

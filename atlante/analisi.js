@@ -142,3 +142,23 @@ export function paginaAnalisi(dove, schede, mappa) {
   for (const t of [...Object.values(TEMI), 'Altre analisi']) { const q = pronte.filter((a) => tema(a) === t); if (q.length) P.append(el('h3', {}, t), ...q.map((a) => unaScheda(a, mappa))); }
   if (attesa.length) P.append(el('h3', {}, `In attesa di dati (${attesa.length})`), ...attesa.map((a) => unaScheda(a, mappa)));
 }
+
+/* ---------- fascia di calore ----------
+   Da lontano una fascia larga poche centinaia di metri diventa un filo illeggibile: qui la si allarga a `raggio` caselle dello schermo, qualunque sia la distanza.
+   Q: [x, y, valore, opacità] in caselle. Ritorna per ogni casella il valore (media pesata dei vicini) e l'opacità (piena al centro, sfumata al bordo). */
+export function fascia(Q, L, H, raggio) {
+  const n = new Float32Array(L * H), s = new Float32Array(L * H), o = new Float32Array(L * H), d = new Float32Array(L * H).fill(1e6);
+  for (const [x, y, v, a] of Q) { const i = Math.floor(x), j = Math.floor(y); if (i < 0 || j < 0 || i >= L || j >= H) continue; const k = j * L + i; n[k]++; s[k] += v; o[k] += a; d[k] = 0; }
+  for (let k = 0; k < n.length; k++) if (n[k]) { s[k] /= n[k]; o[k] /= n[k]; n[k] = 1; }      // ogni casella conta uno, non quante celle contiene
+  // distanza dal centro della fascia, in due passate
+  for (let y = 0, k = 0; y < H; y++) for (let x = 0; x < L; x++, k++) { let m = d[k]; if (x) m = Math.min(m, d[k - 1] + 1); if (y) { m = Math.min(m, d[k - L] + 1); if (x) m = Math.min(m, d[k - L - 1] + 1.414); if (x < L - 1) m = Math.min(m, d[k - L + 1] + 1.414); } d[k] = m; }
+  for (let y = H - 1, k = L * H - 1; y >= 0; y--) for (let x = L - 1; x >= 0; x--, k--) { let m = d[k]; if (x < L - 1) m = Math.min(m, d[k + 1] + 1); if (y < H - 1) { m = Math.min(m, d[k + L] + 1); if (x < L - 1) m = Math.min(m, d[k + L + 1] + 1.414); if (x) m = Math.min(m, d[k + L - 1] + 1.414); } d[k] = m; }
+  const R = Math.ceil(raggio * 1.5), g = Array.from({ length: 2 * R + 1 }, (_, i) => Math.exp(-2 * ((i - R) / raggio) ** 2));
+  const sfuma = (a) => { const b = new Float32Array(L * H), c = new Float32Array(L * H);
+    for (let y = 0, k = 0; y < H; y++) for (let x = 0; x < L; x++, k++) if (a[k]) for (let i = Math.max(-R, -x); i <= Math.min(R, L - 1 - x); i++) b[k + i] += a[k] * g[i + R];
+    for (let y = 0, k = 0; y < H; y++) for (let x = 0; x < L; x++, k++) if (b[k]) for (let i = Math.max(-R, -y); i <= Math.min(R, H - 1 - y); i++) c[k + i * L] += b[k] * g[i + R];
+    return c; };
+  const N = sfuma(n), S = sfuma(s), O = sfuma(o), bordo = 0.45 * raggio;
+  for (let k = 0; k < n.length; k++) { const q = Math.min(1, Math.max(0, (raggio - d[k]) / bordo)); N[k] = N[k] && q ? (S[k] /= N[k], O[k] / N[k] * q * q * (3 - 2 * q)) : 0; }
+  return { valore: S, opacita: N };
+}
